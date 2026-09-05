@@ -1,0 +1,26 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Env
+.env
+*.env.local
+
+# Editor / OS
+.DS_Store
+
+# Office lock files
+~$*
+
+# Claude Code local agent state
+.claude/
+
+# Generated data (local-only tracker state and AI outputs — not source-controlled)
+backend/data/applications.csv
+backend/data/career_context.md
+backend/data/documents/
