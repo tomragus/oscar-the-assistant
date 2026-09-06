@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import career_context
+import master_resume
 from ai import client as ai_client
 
 router = APIRouter(prefix="/generate", tags=["generate"])
@@ -20,7 +21,9 @@ class GeneratedDocument(BaseModel):
 
 @router.post("/resume", response_model=GeneratedDocument)
 def generate_resume(body: GenerateRequest):
-    content = ai_client.generate_resume(career_context.read_context(), body.job_description)
+    content = ai_client.generate_resume(
+        master_resume.read_resume(), career_context.read_context(), body.job_description
+    )
     return GeneratedDocument(content=content)
 
 

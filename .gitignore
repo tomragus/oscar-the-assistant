@@ -23,4 +23,5 @@ frontend/dist/
 # Generated data (local-only tracker state and AI outputs — not source-controlled)
 backend/data/applications.csv
 backend/data/career_context.md
+backend/data/master_resume.md
 backend/data/documents/

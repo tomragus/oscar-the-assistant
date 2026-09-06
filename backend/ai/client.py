@@ -35,8 +35,8 @@ def _complete(system: str, user: str) -> str:
     return "".join(block.text for block in response.content if block.type == "text")
 
 
-def generate_resume(career_context: str, job_description: str) -> str:
-    system, user = prompts.resume_prompt(career_context, job_description)
+def generate_resume(master_resume: str, career_context: str, job_description: str) -> str:
+    system, user = prompts.resume_prompt(master_resume, career_context, job_description)
     return _complete(system, user)
 
 

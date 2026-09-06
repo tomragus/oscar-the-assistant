@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # load backend/.env (e.g. ANTHROPIC_API_KEY) before anything reads os.environ
 load_dotenv()
 
-from routers import applications, context, documents, generate
+from routers import applications, context, documents, generate, master_resume
 
 app = FastAPI(title="Job Application Assistant API")
 
@@ -22,6 +22,7 @@ app.include_router(applications.router)
 app.include_router(context.router)
 app.include_router(generate.router)
 app.include_router(documents.router)
+app.include_router(master_resume.router)
 
 
 @app.get("/health")
