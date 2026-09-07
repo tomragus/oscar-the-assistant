@@ -1,25 +1,36 @@
 import { useEffect, useState } from "react";
-import { api, type Application, type DocumentKind, type TailoringDraft } from "../api";
+import {
+  api,
+  type Application,
+  type DocumentKind,
+  type FreeResponseEntry,
+  type TailoringDraft,
+  type TailoringMode,
+} from "../api";
 import { useEscapeToClose } from "../hooks";
 
-const MODES: { key: DocumentKind; label: string }[] = [
+const MODES: { key: TailoringMode; label: string }[] = [
   { key: "resume", label: "Resume" },
   { key: "cover_letter", label: "Cover Letter" },
   { key: "free_response", label: "Free Response" },
 ];
 
+const EMPTY_FREE_RESPONSE: FreeResponseEntry = { question: "", answer: null };
+
 const DEFAULT_DRAFT: TailoringDraft = {
   mode: "resume",
   job_description: "",
-  question: "",
   keywords: null,
   fit_note: null,
+  active_free_response_index: 0,
 };
 
 interface TailoringPanelProps {
   activeApplication: Application | null;
   draft: TailoringDraft | null;
   onDraftChange: (draft: TailoringDraft) => void;
+  freeResponses: FreeResponseEntry[];
+  onFreeResponsesChange: (entries: FreeResponseEntry[]) => void;
   onGenerated: (kind: DocumentKind, content: string) => void;
   onClearActive: () => void;
 }
@@ -28,6 +39,8 @@ export default function TailoringPanel({
   activeApplication,
   draft,
   onDraftChange,
+  freeResponses,
+  onFreeResponsesChange,
   onGenerated,
   onClearActive,
 }: TailoringPanelProps) {
@@ -38,19 +51,24 @@ export default function TailoringPanel({
 
   // the draft may not have loaded yet for a newly-selected application
   const current = draft ?? DEFAULT_DRAFT;
-  const { mode, job_description: jobDescription, question, keywords, fit_note: fitNote } = current;
+  const { mode, job_description: jobDescription, keywords, fit_note: fitNote } = current;
+
+  // there's always at least one question slot to show/edit, even before anything's saved
+  const entries = freeResponses.length > 0 ? freeResponses : [EMPTY_FREE_RESPONSE];
+  const activeFrIndex = Math.min(current.active_free_response_index, entries.length - 1);
+  const activeFrEntry = entries[activeFrIndex];
 
   const canExtractKeywords = activeApplication !== null && mode === "resume" && jobDescription.trim() !== "";
   const canGenerate =
     activeApplication !== null &&
     (mode === "resume"
       ? keywords !== null && keywords.length > 0
-      : jobDescription.trim() !== "" && (mode !== "free_response" || question.trim() !== ""));
+      : jobDescription.trim() !== "" && (mode !== "free_response" || activeFrEntry.question.trim() !== ""));
 
-  const resetForMode = (next: DocumentKind) => {
+  const switchMode = (next: TailoringMode) => {
     if (next === mode) return;
     setError(null);
-    onDraftChange({ ...current, mode: next, keywords: null, fit_note: null });
+    onDraftChange({ ...current, mode: next });
   };
 
   const extractKeywords = async () => {
@@ -76,6 +94,32 @@ export default function TailoringPanel({
     onDraftChange({ ...current, keywords: keywords.filter((_, i) => i !== index) });
   };
 
+  const addKeyword = () => {
+    onDraftChange({ ...current, keywords: [...(keywords ?? []), ""] });
+  };
+
+  const switchFrTab = (index: number) => {
+    setError(null);
+    onDraftChange({ ...current, active_free_response_index: index });
+  };
+
+  const updateActiveQuestion = (value: string) => {
+    onFreeResponsesChange(entries.map((e, i) => (i === activeFrIndex ? { ...e, question: value } : e)));
+  };
+
+  const addFrQuestion = () => {
+    onFreeResponsesChange([...entries, { ...EMPTY_FREE_RESPONSE }]);
+    onDraftChange({ ...current, active_free_response_index: entries.length });
+  };
+
+  const removeFrQuestion = (index: number) => {
+    if (entries.length <= 1) return;
+    const updated = entries.filter((_, i) => i !== index);
+    onFreeResponsesChange(updated);
+    const shifted = index < activeFrIndex ? activeFrIndex - 1 : activeFrIndex;
+    onDraftChange({ ...current, active_free_response_index: Math.min(shifted, updated.length - 1) });
+  };
+
   const generate = async () => {
     setError(null);
     setGenerating(true);
@@ -87,11 +131,13 @@ export default function TailoringPanel({
         onDraftChange({ ...current, keywords: cleanKeywords, fit_note: generated.fit_note });
         return;
       }
-      const content =
-        mode === "cover_letter"
-          ? (await api.generateCoverLetter(jobDescription)).content
-          : (await api.generateFreeResponse(jobDescription, question)).content;
-      if (activeApplication) onGenerated(mode, content);
+      if (mode === "cover_letter") {
+        const { content } = await api.generateCoverLetter(jobDescription);
+        if (activeApplication) onGenerated(mode, content);
+        return;
+      }
+      const { content } = await api.generateFreeResponse(jobDescription, activeFrEntry.question);
+      onFreeResponsesChange(entries.map((e, i) => (i === activeFrIndex ? { ...e, answer: content } : e)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -166,6 +212,9 @@ export default function TailoringPanel({
               </div>
             ))}
           </div>
+          <button type="button" className="add-keyword-button" onClick={addKeyword}>
+            + Add keyword
+          </button>
         </div>
       )}
 
@@ -189,7 +238,7 @@ export default function TailoringPanel({
 
       <div className="tailoring-modes">
         {MODES.map((m) => (
-          <button key={m.key} className={mode === m.key ? "active" : ""} onClick={() => resetForMode(m.key)}>
+          <button key={m.key} className={mode === m.key ? "active" : ""} onClick={() => switchMode(m.key)}>
             {m.label}
           </button>
         ))}
@@ -209,11 +258,41 @@ export default function TailoringPanel({
       />
 
       {mode === "free_response" && (
-        <input
-          placeholder="Paste the application question here..."
-          value={question}
-          onChange={(e) => onDraftChange({ ...current, question: e.target.value })}
-        />
+        <>
+          <div className="free-response-tabs">
+            {entries.map((_, i) => (
+              <div key={i} className="free-response-tab-wrap">
+                <button
+                  type="button"
+                  className={i === activeFrIndex ? "free-response-tab active" : "free-response-tab"}
+                  onClick={() => switchFrTab(i)}
+                >
+                  {i + 1}
+                </button>
+                {entries.length > 1 && (
+                  <button
+                    type="button"
+                    className="free-response-tab-remove"
+                    aria-label={`Remove question ${i + 1}`}
+                    onClick={() => removeFrQuestion(i)}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            ))}
+            <button type="button" className="free-response-tab-add" aria-label="Add question" onClick={addFrQuestion}>
+              +
+            </button>
+          </div>
+
+          <textarea
+            rows={4}
+            placeholder="Paste the application question here..."
+            value={activeFrEntry.question}
+            onChange={(e) => updateActiveQuestion(e.target.value)}
+          />
+        </>
       )}
 
       {mode === "resume" ? (

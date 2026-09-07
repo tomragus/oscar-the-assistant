@@ -18,6 +18,14 @@ supported by it. If the job description calls for something the context doesn't 
 work with what's there rather than fabricating it - a gap like that is a real signal about \
 fit, not something to paper over.
 
+Match the applicant's own writing voice, which is evident in the career context below: \
+plain, direct sentences that state what they actually did, with concrete specifics - \
+technologies, numbers, names - rather than vague superlatives. Avoid \
+typical AI-generated resume/cover-letter phrasing: words like "spearheaded," "leverage," \
+"passionate," "cutting-edge," "seamless," "dynamic," "results-driven," or "synergy" \
+should not appear unless the applicant used them. When in doubt, prefer the plainer, \
+more matter-of-fact phrasing the career context itself uses over polished ad-copy.
+
 {context_block}
 """
 
@@ -114,6 +122,19 @@ def cover_letter_prompt(career_context: str, job_description: str) -> tuple[str,
 Write a first-draft cover letter (in Markdown) for this role, grounded in the career \
 context. This is an explicit starting draft for the applicant to rewrite by hand, not \
 final copy - keep it concise (3-4 short paragraphs) and avoid generic filler.
+
+Follow this rough structure: an opening paragraph stating interest in the role with a \
+one-line summary of fit, a middle paragraph highlighting one specific, relevant \
+achievement (with a concrete result where the career context supports one), a paragraph \
+connecting the background to something specific about this company or role, and a short \
+closing paragraph thanking them and inviting next steps.
+
+Keep the tone professional, not conversational - a cover letter is a formal written \
+document, not spoken language. Avoid casual interjections like "actually," "honestly," \
+or "I gotta say," and don't open with a casual aside (e.g. "I've actually built on top \
+of your product") - state interest and fit directly instead. The "match your writing \
+voice" guidance above means avoiding generic AI buzzwords and staying concrete about \
+real experience - it does not mean writing the way you'd talk out loud.
 """
     return system, user
 
@@ -130,6 +151,9 @@ The application includes this free-response question:
 
 Write a first-draft answer (in Markdown) grounded in the career context. This is an \
 explicit starting draft for the applicant to rewrite by hand, not final copy - keep it \
-focused and specific rather than generic.
+focused and specific rather than generic. Keep it short: 1 paragraph, 2 at most, no more \
+than about 150 words total - free-response answers should read like a quick, direct \
+response, not an essay. Output only the answer text itself - do not repeat or restate \
+the question as a heading or in any other form before the answer.
 """
     return system, user

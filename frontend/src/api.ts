@@ -19,22 +19,32 @@ export interface Application {
 
 export type ApplicationInput = Omit<Application, "id">;
 
-export type DocumentKind = "resume" | "cover_letter" | "free_response";
+// resume/cover letter are each a single generated document; free response is a list
+// (see FreeResponseEntry) since an application can have several questions.
+export type DocumentKind = "resume" | "cover_letter";
+export type TailoringMode = "resume" | "cover_letter" | "free_response";
+
+export interface FreeResponseEntry {
+  question: string;
+  answer: string | null;
+}
 
 export interface Documents {
   resume: string | null;
   cover_letter: string | null;
-  free_response: string | null;
+  free_response: FreeResponseEntry[];
 }
 
 // per-application tailoring draft, persisted to disk so it survives switching rows,
 // page reloads, and backend restarts
 export interface TailoringDraft {
-  mode: "resume" | "cover_letter" | "free_response";
+  mode: TailoringMode;
   job_description: string;
-  question: string;
   keywords: string[] | null;
   fit_note: string | null;
+  // which entry in this application's documents.free_response list the Tailor panel
+  // currently shows - the question/answer pairs themselves live there, not here
+  active_free_response_index: number;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -68,6 +78,25 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+// shared by the live preview pane and the actual download/export button, so both always
+// render through the exact same backend code path - no separate preview formatting to
+// drift out of sync with what gets downloaded.
+function fetchResumeDocxPreview(applicationId: string, content: string): Promise<Blob> {
+  return requestBlob(`/applications/${applicationId}/documents/resume/docx/preview`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+}
+
+function fetchCoverLetterDocx(applicationId: string, content: string): Promise<Blob> {
+  return requestBlob(`/applications/${applicationId}/documents/cover_letter/docx`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+}
+
 export const api = {
   health: () => request<{ status: string }>("/health"),
 
@@ -77,6 +106,8 @@ export const api = {
   updateApplication: (id: string, data: Partial<ApplicationInput>) =>
     request<Application>(`/applications/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteApplication: (id: string) => request<void>(`/applications/${id}`, { method: "DELETE" }),
+  // dev-only: wipes every application + its generated documents, leaves career context/master resume alone
+  clearSession: () => request<void>("/applications/clear-session", { method: "POST" }),
 
   extractResumeKeywords: (jobDescription: string) =>
     request<{ keywords: string[] }>("/generate/resume/keywords", {
@@ -105,6 +136,11 @@ export const api = {
     request<{ content: string }>(`/applications/${applicationId}/documents/${kind}`, {
       method: "PUT",
       body: JSON.stringify({ content }),
+    }),
+  saveFreeResponses: (applicationId: string, entries: FreeResponseEntry[]) =>
+    request<{ entries: FreeResponseEntry[] }>(`/applications/${applicationId}/documents/free_response`, {
+      method: "PUT",
+      body: JSON.stringify({ entries }),
     }),
 
   getDraft: (applicationId: string) => request<TailoringDraft>(`/applications/${applicationId}/documents/draft`),
@@ -135,11 +171,12 @@ export const api = {
   },
 
   exportCoverLetterDocx: async (applicationId: string, content: string) => {
-    const blob = await requestBlob(`/applications/${applicationId}/documents/cover_letter/docx`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
-    });
+    const blob = await fetchCoverLetterDocx(applicationId, content);
     saveBlob(blob, `cover_letter_${applicationId}.docx`);
   },
+
+  // live preview pane: pure renders, no persistence, no AI calls - safe to call on every
+  // debounced edit
+  previewResumeDocx: fetchResumeDocxPreview,
+  previewCoverLetterDocx: fetchCoverLetterDocx,
 };

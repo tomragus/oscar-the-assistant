@@ -91,6 +91,11 @@ def update_row(row_id: str, fields: dict) -> Optional[dict]:
         return updated
 
 
+def clear_all() -> None:
+    with _lock:
+        _write_all([])
+
+
 def delete_row(row_id: str) -> bool:
     with _lock:
         rows = _read_all()

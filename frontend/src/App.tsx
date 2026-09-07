@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Application, type DocumentKind, type Documents, type TailoringDraft } from "./api";
+import {
+  api,
+  type Application,
+  type DocumentKind,
+  type Documents,
+  type FreeResponseEntry,
+  type TailoringDraft,
+} from "./api";
 import SpreadsheetTable from "./components/SpreadsheetTable";
 import TailoringPanel from "./components/TailoringPanel";
+
+const EMPTY_DOCUMENTS: Documents = { resume: null, cover_letter: null, free_response: [] };
 
 function App() {
   const [activeApplication, setActiveApplication] = useState<Application | null>(null);
@@ -16,18 +25,23 @@ function App() {
     setActiveApplication(app);
   }, []);
 
+  // only apply a fetched draft if nothing has populated it locally in the meantime (e.g.
+  // the user started typing and saved a draft edit while a request was in flight) -
+  // otherwise a stale response would clobber the newer local/saved state.
+  const cacheDraft = useCallback((id: string, draft: TailoringDraft) => {
+    fetchedDraftIdsRef.current.add(id);
+    setDraftByAppId((prev) => (prev[id] ? prev : { ...prev, [id]: draft }));
+  }, []);
+
   useEffect(() => {
     const id = activeApplication?.id;
     if (!id || fetchedDraftIdsRef.current.has(id)) return;
     fetchedDraftIdsRef.current.add(id);
     api
       .getDraft(id)
-      // only apply the fetched draft if nothing has populated it locally in the meantime
-      // (e.g. the user started typing and saved a draft edit while this request was in flight) -
-      // otherwise this stale response would clobber the newer local/saved state.
-      .then((draft) => setDraftByAppId((prev) => (prev[id] ? prev : { ...prev, [id]: draft })))
+      .then((draft) => cacheDraft(id, draft))
       .catch(() => fetchedDraftIdsRef.current.delete(id));
-  }, [activeApplication?.id]);
+  }, [activeApplication?.id, cacheDraft]);
 
   const handleDocsUpdated = useCallback((id: string, docs: Documents) => {
     setDocsByAppId((prev) => ({ ...prev, [id]: docs }));
@@ -36,8 +50,15 @@ function App() {
   const handleGenerated = (kind: DocumentKind, content: string) => {
     if (!activeApplication) return;
     const id = activeApplication.id;
-    handleDocsUpdated(id, { ...(docsByAppId[id] ?? { resume: null, cover_letter: null, free_response: null }), [kind]: content });
+    handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), [kind]: content });
     api.saveApplicationDocument(id, kind, content).catch(() => {});
+  };
+
+  const handleFreeResponsesChange = (entries: FreeResponseEntry[]) => {
+    if (!activeApplication) return;
+    const id = activeApplication.id;
+    handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), free_response: entries });
+    api.saveFreeResponses(id, entries).catch(() => {});
   };
 
   const handleDraftChange = (draft: TailoringDraft) => {
@@ -53,22 +74,25 @@ function App() {
         <h1>Job Application Assistant</h1>
       </header>
       <main>
-        <div className="dashboard-top">
-          <TailoringPanel
-            activeApplication={activeApplication}
-            draft={activeApplication ? draftByAppId[activeApplication.id] ?? null : null}
-            onDraftChange={handleDraftChange}
-            onGenerated={handleGenerated}
-            onClearActive={() => setActiveApplication(null)}
-          />
-        </div>
         <SpreadsheetTable
           activeApplicationId={activeApplication?.id ?? null}
           onActiveApplicationChange={handleActiveApplicationChange}
           docsByAppId={docsByAppId}
           onDocsUpdated={handleDocsUpdated}
           draftByAppId={draftByAppId}
+          onDraftFetched={cacheDraft}
         />
+        <div className="dashboard-tailoring">
+          <TailoringPanel
+            activeApplication={activeApplication}
+            draft={activeApplication ? draftByAppId[activeApplication.id] ?? null : null}
+            onDraftChange={handleDraftChange}
+            freeResponses={activeApplication ? docsByAppId[activeApplication.id]?.free_response ?? [] : []}
+            onFreeResponsesChange={handleFreeResponsesChange}
+            onGenerated={handleGenerated}
+            onClearActive={() => setActiveApplication(null)}
+          />
+        </div>
       </main>
     </div>
   );

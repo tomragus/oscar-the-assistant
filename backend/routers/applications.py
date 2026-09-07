@@ -125,6 +125,16 @@ def submit_application(application_id: str):
     return _row_to_application(row)
 
 
+@router.post("/clear-session", status_code=204)
+def clear_session():
+    """Dev-only reset: wipes every tracker row and its generated documents.
+    Never touches career_context.md or master_resume.md - those are grounding
+    data, not session state."""
+    for row in csv_store.list_rows():
+        shutil.rmtree(DOCUMENTS_DIR / row["id"], ignore_errors=True)
+    csv_store.clear_all()
+
+
 @router.delete("/{application_id}", status_code=204)
 def delete_application(application_id: str):
     if not csv_store.delete_row(application_id):

@@ -14,6 +14,8 @@
   --success: #4fab63;
   --danger: #dc2626;
   --danger-contrast: #ffffff;
+  --warning: #facc15;
+  --warning-contrast: #1c1500;
   --shadow: 0 1px 2px rgba(12, 19, 39, 0.04), 0 8px 24px rgba(12, 19, 39, 0.06);
 
   font: 15px/1.5 "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
@@ -87,10 +89,10 @@ textarea {
 
 /* -- tailoring panel -- */
 
-.dashboard-top {
+.dashboard-tailoring {
   display: flex;
   justify-content: flex-end;
-  margin-bottom: 24px;
+  margin-top: 24px;
 }
 
 .tailoring-panel {
@@ -141,6 +143,63 @@ textarea {
   color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(16, 16, 20, 0.12);
+}
+
+.free-response-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.free-response-tab-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.free-response-tab {
+  min-width: 28px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.free-response-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.free-response-tab-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.free-response-tab-remove:hover {
+  color: var(--danger);
+}
+
+.free-response-tab-add {
+  min-width: 28px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.free-response-tab-add:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.free-response-view-question {
+  font-weight: 600;
+  margin: 0 0 8px;
 }
 
 .tailoring-panel textarea,
@@ -283,7 +342,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 12px;
+  margin-top: 12px;
 }
 
 .tracker-table-wrap {
@@ -368,7 +427,7 @@ textarea {
   min-width: 0;
 }
 
-.doc-pill:hover {
+.doc-pill:not(:disabled):hover {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -444,14 +503,31 @@ textarea {
   font-weight: 600;
 }
 
-.tracker-toolbar button:not(:disabled) {
+.tracker-toolbar button:not(:disabled):not(.add-row-button):not(.clear-session-button) {
   border-color: var(--danger);
   color: var(--danger);
 }
 
-.tracker-toolbar button:not(:disabled):hover {
+.tracker-toolbar button:not(:disabled):not(.add-row-button):not(.clear-session-button):hover {
   background: var(--danger);
   color: var(--danger-contrast);
+}
+
+.clear-session-button:not(:disabled) {
+  border-color: var(--warning);
+  color: color-mix(in srgb, var(--warning) 70%, black);
+}
+
+.clear-session-button:not(:disabled):hover {
+  background: var(--warning);
+  color: var(--warning-contrast);
+}
+
+.clear-session-confirm-input {
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  padding: 6px 10px;
+  width: 200px;
 }
 
 .error {
@@ -460,7 +536,6 @@ textarea {
 }
 
 .add-row-button {
-  margin-top: 10px;
   font-size: 13px;
   color: var(--text-muted);
   padding: 6px 12px;
@@ -517,6 +592,10 @@ textarea {
   padding: 20px;
 }
 
+.notes-modal-wide {
+  width: 1100px;
+}
+
 .notes-modal-header {
   display: flex;
   align-items: center;
@@ -561,6 +640,24 @@ textarea {
   border-color: var(--accent);
 }
 
+.keywords-view-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.keywords-view-list li {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
 .notes-modal > button {
   margin-top: 10px;
 }
@@ -569,6 +666,36 @@ textarea {
   display: flex;
   gap: 8px;
   margin-top: 10px;
+}
+
+.document-modal-split {
+  display: flex;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.document-modal-markdown {
+  flex: 1 1 340px;
+  min-width: 0;
+  height: 560px;
+  resize: none;
+}
+
+.docx-preview-pane {
+  flex: 1 1 420px;
+  min-width: 0;
+  height: 560px;
+  overflow: auto;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.docx-preview-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .keyword-list {
@@ -603,4 +730,14 @@ textarea {
 
 .keyword-row button:hover {
   color: var(--text);
+}
+
+.add-keyword-button {
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 4px 8px;
+}
+
+.add-keyword-button:hover:not(:disabled) {
+  color: var(--accent);
 }

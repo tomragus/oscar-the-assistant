@@ -14,6 +14,10 @@ from . import prompts
 # so it never ends up in the saved/downloaded resume itself, only in the API response.
 FIT_NOTE_RE = re.compile(r"\n##\s*Fit Note\s*\n(.*)", re.IGNORECASE | re.DOTALL)
 
+# the free-response prompt asks the model to output only the answer, but it sometimes
+# restates the question as a leading Markdown heading anyway - strip that defensively.
+LEADING_HEADING_RE = re.compile(r"^\s*#{1,6}[^\n]*\n+")
+
 # Sonnet 5 is current-generation and priced for a high-volume single-user
 # tool like this one; there's no need for frontier reasoning depth to
 # tailor a resume or draft a cover letter.
@@ -79,4 +83,5 @@ def generate_cover_letter(career_context: str, job_description: str) -> str:
 
 def generate_free_response(career_context: str, job_description: str, question: str) -> str:
     system, user = prompts.free_response_prompt(career_context, job_description, question)
-    return _complete(system, user)
+    content = _complete(system, user)
+    return LEADING_HEADING_RE.sub("", content, count=1)
