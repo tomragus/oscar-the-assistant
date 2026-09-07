@@ -63,11 +63,27 @@ bullets, no headers, no commentary before or after the list.
     return system, user
 
 
-# Section headers the resume prompt asks for, in order. Kept identical to the ones used in
-# master_resume.md (see backend/data/master_resume.md) so docx_resume.py can parse the
-# model's Markdown output deterministically - same "## Header" / "**Entity** — Location" /
-# "Role — Date" / "- bullet" conventions the grounding file already uses.
-RESUME_SECTION_HEADERS = ["Contact", "Summary", "Education", "Skills", "Experience", "Projects"]
+# the resume's header block (name/tagline/contact) is cloned verbatim from
+# Tom_Ragus_Resume_Master.docx by docx_resume.py rather than asked of the model - it never
+# changes per-application, so there's nothing for the model to generate here.
+RESUME_JSON_SCHEMA = """{
+  "summary": "string - the Summary section, 2-4 sentences",
+  "education": [
+    {"entity": "school name", "location": "city, state", "subtitle": "degree", \
+"dates": "date range", "detail": "GPA/honors line, or empty string if none"}
+  ],
+  "skills": [
+    {"category": "category name", "items": "comma-separated items"}
+  ],
+  "experience": [
+    {"entity": "employer", "location": "city, state or Remote", "subtitle": "role title", \
+"dates": "date range", "bullets": ["bullet text", "..."]}
+  ],
+  "projects": [
+    {"entity": "project name", "dates": "date", "subtitle": "type/description, e.g. \
+'Independent project' or 'Team project · 1st place, ...'", "bullets": ["bullet text", "..."]}
+  ]
+}"""
 
 
 def resume_prompt(
@@ -79,7 +95,6 @@ def resume_prompt(
 ) -> tuple[str, str]:
     system = BASE_SYSTEM.format(context_block=_resume_context_block(master_resume, career_context))
     keyword_list = "\n".join(f"- {k}" for k in keywords)
-    headers = ", ".join(f'"## {h}"' for h in RESUME_SECTION_HEADERS)
     user = f"""Here is a job description:
 
 {job_description.strip()}
@@ -88,29 +103,31 @@ Here are the ATS keywords and phrases to tailor this resume around:
 
 {keyword_list}
 
-Produce a tailored version of the master resume for this specific role, in Markdown, \
-reusing the master resume's own section structure and formatting conventions exactly:
+Produce a tailored version of the master resume for this specific role, reusing the master \
+resume's own section structure and content (same entries, reorderable) but adjusted for \
+this job:
 
-1. Use these section headers, in this order, each as its own Markdown heading: {headers}. \
-Keep every entry under Education/Experience/Projects formatted as "**Entity Name** — \
-Location" on its own line, followed by "Role — Date range" on the next line, followed by \
-"- " bullet points. Keep the Contact and Summary sections as plain lines/paragraphs, and \
-Skills as "- **Category:** items" lines, exactly like the master resume does.
-2. Weave the given keywords into the Summary, Skills, and Experience/Projects bullets \
+1. Weave the given keywords into the summary, skills, and experience/project bullets \
 wherever they authentically describe something already true per the master resume or \
-career context. Reorder sections and bullets to put the most relevant experience first, \
+career context. Reorder entries and bullets to put the most relevant experience first, \
 and rephrase for emphasis where it helps - every fact must already be true per the master \
 resume or career context.
-3. Where the career context describes something relevant to this job that isn't already \
+2. Where the career context describes something relevant to this job that isn't already \
 in the master resume (e.g. a role got condensed down and left out a detail that matters \
 here), pull it in as a new or expanded bullet point.
-4. Do not fabricate anything the job description or keyword list calls for that isn't \
+3. Do not fabricate anything the job description or keyword list calls for that isn't \
 supported by either source.
-5. Target roughly {target_word_count} words total (matching the master resume's own \
-length, since that's known to fit one page). There's no way to check the rendered page \
-count before this is downloaded, so if you're unsure whether you're over or under, \
-undershoot rather than overshoot - a slightly short resume is fine, a resume that spills \
-onto a second page is not.
+4. Target roughly {target_word_count} words total across summary/education/skills/ \
+experience/projects (matching the master resume's own length, since that's known to fit \
+one page). There's no way to check the rendered page count before this is downloaded, so \
+if you're unsure whether you're over or under, undershoot rather than overshoot - a \
+slightly short resume is fine, a resume that spills onto a second page is not.
+
+Respond with ONLY valid JSON matching exactly this schema, nothing else - no Markdown \
+fences, no commentary before or after, no Markdown formatting characters (no "**", "##", \
+"*", "- ") anywhere inside the field values themselves, just plain text:
+
+{RESUME_JSON_SCHEMA}
 """
     return system, user
 

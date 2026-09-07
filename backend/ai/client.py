@@ -3,6 +3,7 @@ place that talks to Anthropic keeps career-context injection (see prompts.py)
 and model/config choices consistent across resume, cover letter, and
 free-response generation."""
 
+import json
 import re
 
 import anthropic
@@ -13,6 +14,10 @@ from . import prompts
 # line, so the verdict can be split from its justification.
 FIT_CHECK_RE = re.compile(r"^\s*Verdict:\s*(.+?)\s*\n+(.*)", re.DOTALL)
 
+# the resume prompt asks for raw JSON, but the model sometimes wraps it in a Markdown
+# code fence anyway - strip that defensively before parsing.
+_JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n(.*)\n\s*```\s*$", re.DOTALL)
+
 # the free-response prompt asks the model to output only the answer, but it sometimes
 # restates the question as a leading Markdown heading anyway - strip that defensively.
 LEADING_HEADING_RE = re.compile(r"^\s*#{1,6}[^\n]*\n+")
@@ -22,6 +27,10 @@ LEADING_HEADING_RE = re.compile(r"^\s*#{1,6}[^\n]*\n+")
 # tailor a resume or draft a cover letter.
 MODEL = "claude-sonnet-5"
 MAX_TOKENS = 4096
+# the resume prompt asks for JSON, which has more overhead (keys, quoting, escaping) than
+# the equivalent Markdown - a cut-off response breaks JSON parsing outright, so it gets
+# more headroom than the other prompt types.
+RESUME_MAX_TOKENS = 8192
 
 _client = None
 
@@ -35,10 +44,10 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
-def _complete(system: str, user: str) -> str:
+def _complete(system: str, user: str, max_tokens: int = MAX_TOKENS) -> str:
     response = _get_client().messages.create(
         model=MODEL,
-        max_tokens=MAX_TOKENS,
+        max_tokens=max_tokens,
         system=system,
         messages=[{"role": "user", "content": user}],
     )
@@ -59,9 +68,13 @@ def generate_resume(
     job_description: str,
     keywords: list[str],
     target_word_count: int,
-) -> str:
+) -> dict:
     system, user = prompts.resume_prompt(master_resume, career_context, job_description, keywords, target_word_count)
-    return _complete(system, user)
+    raw = _complete(system, user, max_tokens=RESUME_MAX_TOKENS).strip()
+    m = _JSON_FENCE_RE.match(raw)
+    if m:
+        raw = m.group(1).strip()
+    return json.loads(raw)
 
 
 def check_fit(career_context: str, job_description: str) -> tuple[str, str]:

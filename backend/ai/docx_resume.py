@@ -1,166 +1,123 @@
-"""Renders tailored resume Markdown into a .docx matching
-Tom_Ragus_Resume_Master.docx's structure: centered name/tagline/contact block, bold
-ALL-CAPS section headers, tab-aligned right-hand dates on bold entity/role lines,
-"List Bullet" bullets, Arial, ~1in margins, Letter page size.
+"""Renders tailored resume content (see ai/prompts.py: RESUME_JSON_SCHEMA) into a .docx
+that is formatting-identical to Tom_Ragus_Resume_Master.docx.
 
-Parsing assumes the Markdown follows the same conventions master_resume.md and the
-resume prompt (see ai/prompts.py: RESUME_SECTION_HEADERS) already use:
-  ## Section Header
-  **Entity Name** — Location          (bold entity, em-dash separated right-hand text)
-  Role Title — Date range
-  - bullet text
-An em dash (—) is the separator recognized for right-aligned tab content; date ranges
-themselves use an en dash (Jun 2026 – Present) so they aren't mistaken for a separator.
+Rather than reconstructing formatting from scratch (bold/italic/spacing/borders/bullet
+numbering all guessed via regex on Markdown-ish text - the previous approach, which drifted
+from the real template in several ways), this clones actual paragraphs out of the real
+template file as formatting prototypes and swaps in new text, run by run. Whatever styling
+the template has - fonts, sizes, colors, the border under section headers, the real bullet
+numbering definition, tab stop positions - carries over exactly, because it IS the
+template's own XML, not a reimplementation of it.
 """
 
 import re
+from copy import deepcopy
 from io import BytesIO
+from pathlib import Path
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
-from docx.shared import Inches, Pt
+from docx.oxml.ns import qn
 
-from . import docx_common
+TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "Tom_Ragus_Resume_Master.docx"
 
-FONT_NAME = "Arial"
-NAME_SIZE = Pt(17)
-TAGLINE_SIZE = Pt(11)
-CONTACT_SIZE = Pt(9)
-HEADER_SIZE = Pt(11)
-BODY_SIZE = Pt(9)
-SIDE_MARGIN = Inches(0.65)
-TOP_BOTTOM_MARGIN = Inches(0.32)
-RIGHT_TAB_POS = Inches(7.2)  # page width (8.5in) minus side margins minus a hair
+# paragraph index in the template that serves as the formatting prototype for each role
+_PROTOTYPE_INDEX = {
+    "name": 0,
+    "tagline": 1,
+    "contact": 2,
+    "header": 3,  # "SUMMARY"
+    "plain": 4,  # summary paragraph / education detail line
+    "entity": 6,  # bold entity, tab, right text (location or date)
+    "subtitle_dated": 7,  # italic subtitle, tab, right text (dates)
+    "subtitle_plain": 38,  # italic subtitle, no tab (project type line)
+    "bullet": 19,
+    "skill": 13,  # bold "Category:" prefix, plain items
+}
 
-EM_DASH_SPLIT_RE = re.compile(r"\s+—\s+")
-
-
-def _set_run(run, *, size=BODY_SIZE, bold=False):
-    run.font.size = size
-    run.font.bold = bold
-    run.font.name = FONT_NAME
+_W_R = qn("w:r")
+_W_T = qn("w:t")
 
 
-def _add_rich_runs(paragraph, text, *, size=BODY_SIZE):
-    """Adds runs for a line of text, rendering **bold** spans as bold runs."""
-    docx_common.add_rich_runs(paragraph, text, font_name=FONT_NAME, size=size)
+class _Prototypes:
+    def __init__(self, path: Path):
+        doc = Document(str(path))
+        paras = doc.paragraphs
+        self._protos = {role: deepcopy(paras[idx]._p) for role, idx in _PROTOTYPE_INDEX.items()}
+
+    def verbatim(self, role: str):
+        """An unmodified clone of the `role` prototype - used for the header block
+        (name/tagline/contact), which never changes and, for the contact line, contains
+        real hyperlink runs that a generic text-swap can't safely rewrite."""
+        return deepcopy(self._protos[role])
+
+    def render(self, role: str, texts: list[str]):
+        """A fresh <w:p> element cloned from the `role` prototype, with each of its
+        runs' text replaced by the corresponding entry in `texts` - same run formatting
+        (bold/italic/color/size) and paragraph formatting (spacing/borders/tabs/bullet
+        numbering) as the template line this role is cloned from."""
+        p = deepcopy(self._protos[role])
+        runs = p.findall(_W_R)
+        while len(runs) < len(texts):
+            clone = deepcopy(runs[-1])
+            p.append(clone)
+            runs.append(clone)
+        for extra in runs[len(texts) :]:
+            p.remove(extra)
+        runs = runs[: len(texts)]
+        for run_el, text in zip(runs, texts):
+            t_el = run_el.find(_W_T)
+            t_el.text = text
+            t_el.set(qn("xml:space"), "preserve")
+        return p
 
 
-def _add_heading(doc, text):
-    p = doc.add_paragraph()
-    p.paragraph_format.space_before = Pt(6)
-    p.paragraph_format.space_after = Pt(2)
-    _set_run(p.add_run(text.upper()), size=HEADER_SIZE, bold=True)
+def _clear_body(doc):
+    body = doc.element.body
+    for child in list(body):
+        if child.tag != qn("w:sectPr"):
+            body.remove(child)
 
 
-def _add_tabbed(doc, left, right):
-    p = doc.add_paragraph()
-    p.paragraph_format.tab_stops.add_tab_stop(RIGHT_TAB_POS, WD_TAB_ALIGNMENT.RIGHT)
-    _add_rich_runs(p, left)
-    p.add_run("\t")
-    _add_rich_runs(p, right)
+def _render_entry(protos, doc, entity, right, subtitle, subtitle_right, detail, bullets):
+    doc.element.body.append(protos.render("entity", [entity, right]))
+    if subtitle_right is not None:
+        doc.element.body.append(protos.render("subtitle_dated", [subtitle, subtitle_right]))
+    elif subtitle:
+        doc.element.body.append(protos.render("subtitle_plain", [subtitle]))
+    if detail:
+        doc.element.body.append(protos.render("plain", [detail]))
+    for bullet in bullets:
+        doc.element.body.append(protos.render("bullet", [bullet]))
 
 
-def _add_bullet(doc, text):
-    p = doc.add_paragraph(style="List Bullet")
-    _add_rich_runs(p, text)
+def render_resume_docx(resume: dict) -> BytesIO:
+    protos = _Prototypes(TEMPLATE_PATH)
+    doc = Document(str(TEMPLATE_PATH))
+    _clear_body(doc)
+    body = doc.element.body
 
+    body.append(protos.verbatim("name"))
+    body.append(protos.verbatim("tagline"))
+    body.append(protos.verbatim("contact"))
 
-def _add_plain(doc, text):
-    p = doc.add_paragraph()
-    _add_rich_runs(p, text)
+    body.append(protos.render("header", ["SUMMARY"]))
+    body.append(protos.render("plain", [resume["summary"]]))
 
+    body.append(protos.render("header", ["EDUCATION"]))
+    for e in resume["education"]:
+        _render_entry(protos, doc, e["entity"], e["location"], e["subtitle"], e["dates"], e.get("detail"), [])
 
-def _render_section_body(doc, lines):
-    # soft-wrapped plain-text lines (e.g. a Summary paragraph wrapped across multiple
-    # source lines) get merged back into one paragraph; bullets and entity/date lines
-    # are never merged since each is already its own logical line.
-    plain_buffer: list[str] = []
+    body.append(protos.render("header", ["SKILLS"]))
+    for s in resume["skills"]:
+        body.append(protos.render("skill", [f"{s['category']}: ", s["items"]]))
 
-    def flush():
-        if plain_buffer:
-            _add_plain(doc, " ".join(plain_buffer))
-            plain_buffer.clear()
+    body.append(protos.render("header", ["EXPERIENCE"]))
+    for e in resume["experience"]:
+        _render_entry(protos, doc, e["entity"], e["location"], e["subtitle"], e["dates"], None, e["bullets"])
 
-    for raw_line in lines:
-        line = raw_line.strip()
-        if not line:
-            flush()
-            continue
-        if line.startswith("- ") or line.startswith("* "):
-            flush()
-            _add_bullet(doc, line[2:].strip())
-            continue
-        parts = EM_DASH_SPLIT_RE.split(line, maxsplit=1)
-        if len(parts) == 2:
-            flush()
-            _add_tabbed(doc, parts[0].strip(), parts[1].strip())
-            continue
-        plain_buffer.append(line)
-    flush()
-
-
-def _render_contact(doc, lines):
-    lines = [l.strip() for l in lines if l.strip()]
-    if not lines:
-        return
-    name_line, *rest = lines
-    parts = EM_DASH_SPLIT_RE.split(name_line, maxsplit=1)
-    name = parts[0].strip("* ").strip()
-
-    p_name = doc.add_paragraph()
-    p_name.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _set_run(p_name.add_run(name), size=NAME_SIZE, bold=True)
-
-    if len(parts) == 2:
-        p_tag = doc.add_paragraph()
-        p_tag.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        _add_rich_runs(p_tag, parts[1].strip(), size=TAGLINE_SIZE)
-
-    for line in rest:
-        p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        _add_rich_runs(p, line, size=CONTACT_SIZE)
-
-
-def _split_sections(markdown_text: str) -> list[tuple[str, list[str]]]:
-    sections: list[tuple[str, list[str]]] = []
-    current_lines: list[str] = []
-    current_header: str | None = None
-    for raw_line in markdown_text.splitlines():
-        m = re.match(r"^##\s+(.+?)\s*$", raw_line)
-        if m:
-            if current_header is not None:
-                sections.append((current_header, current_lines))
-            current_header = m.group(1)
-            current_lines = []
-        elif current_header is not None:
-            current_lines.append(raw_line)
-        # lines before the first "##" heading (e.g. a stray "# Name" title) are ignored -
-        # the Contact section covers the name/tagline/contact block instead
-    if current_header is not None:
-        sections.append((current_header, current_lines))
-    return sections
-
-
-def render_resume_docx(markdown_text: str) -> BytesIO:
-    doc = Document()
-    section = doc.sections[0]
-    section.page_width = Inches(8.5)
-    section.page_height = Inches(11)
-    section.left_margin = section.right_margin = SIDE_MARGIN
-    section.top_margin = section.bottom_margin = TOP_BOTTOM_MARGIN
-
-    normal = doc.styles["Normal"]
-    normal.font.name = FONT_NAME
-    normal.font.size = BODY_SIZE
-
-    for header, lines in _split_sections(markdown_text):
-        if header.strip().lower() == "contact":
-            _render_contact(doc, lines)
-            continue
-        _add_heading(doc, header)
-        _render_section_body(doc, lines)
+    body.append(protos.render("header", ["PROJECTS"]))
+    for p in resume["projects"]:
+        _render_entry(protos, doc, p["entity"], p["dates"], p["subtitle"], None, None, p["bullets"])
 
     buf = BytesIO()
     doc.save(buf)

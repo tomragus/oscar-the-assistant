@@ -112,8 +112,8 @@ def generate_resume_docx(application_id: str, body: ResumeGenerateRequest):
     baseline = master_resume.read_resume()
     context = career_context.read_context()
     target_word_count = docx_resume.content_word_count(baseline)
-    content = ai_client.generate_resume(baseline, context, body.job_description, body.keywords, target_word_count)
-    buf = docx_resume.render_resume_docx(content)
+    resume = ai_client.generate_resume(baseline, context, body.job_description, body.keywords, target_word_count)
+    buf = docx_resume.render_resume_docx(resume)
     app_dir = DOCUMENTS_DIR / application_id
     app_dir.mkdir(parents=True, exist_ok=True)
     (app_dir / DOCX_FILENAMES["resume"]).write_bytes(buf.getvalue())
