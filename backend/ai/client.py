@@ -45,11 +45,16 @@ def _get_client() -> anthropic.Anthropic:
 
 
 def _complete(system: str, user: str, max_tokens: int = MAX_TOKENS) -> str:
+    # extended thinking is on by default for this model and eats into max_tokens - these
+    # are all fixed-format generation tasks (JSON/prose to a template), not open-ended
+    # reasoning, and on the resume prompt specifically, thinking has consumed the entire
+    # token budget before any output text was produced, returning an empty completion.
     response = _get_client().messages.create(
         model=MODEL,
         max_tokens=max_tokens,
         system=system,
         messages=[{"role": "user", "content": user}],
+        thinking={"type": "disabled"},
     )
     return "".join(block.text for block in response.content if block.type == "text")
 

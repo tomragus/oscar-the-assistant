@@ -104,24 +104,32 @@ Here are the ATS keywords and phrases to tailor this resume around:
 {keyword_list}
 
 Produce a tailored version of the master resume for this specific role, reusing the master \
-resume's own section structure and content (same entries, reorderable) but adjusted for \
+resume's own section structure and content (same entries, some droppable) but adjusted for \
 this job:
 
-1. Weave the given keywords into the summary, skills, and experience/project bullets \
+1. Within each of Education, Experience, and Projects, keep entries in reverse-chronological \
+order (most recent or current first, then next-most-recent, and so on) - this ordering is \
+fixed and does not change with relevance. Relevance instead decides which entries and \
+bullets to keep, drop, or emphasize, and how bullets within an entry are ordered - never \
+which entry comes before another.
+2. Weave the given keywords into the summary, skills, and experience/project bullets \
 wherever they authentically describe something already true per the master resume or \
-career context. Reorder entries and bullets to put the most relevant experience first, \
-and rephrase for emphasis where it helps - every fact must already be true per the master \
-resume or career context.
-2. Where the career context describes something relevant to this job that isn't already \
-in the master resume (e.g. a role got condensed down and left out a detail that matters \
-here), pull it in as a new or expanded bullet point.
-3. Do not fabricate anything the job description or keyword list calls for that isn't \
+career context, and rephrase for emphasis where it helps - every fact must already be true \
+per the master resume or career context.
+3. Where the career context describes something relevant to this job that isn't already in \
+the master resume (e.g. a role got condensed down and left out a detail that matters here), \
+you may swap it in place of a less relevant existing bullet - don't just add it on top, \
+since that only makes the resume longer.
+4. Do not fabricate anything the job description or keyword list calls for that isn't \
 supported by either source.
-4. Target roughly {target_word_count} words total across summary/education/skills/ \
-experience/projects (matching the master resume's own length, since that's known to fit \
-one page). There's no way to check the rendered page count before this is downloaded, so \
-if you're unsure whether you're over or under, undershoot rather than overshoot - a \
-slightly short resume is fine, a resume that spills onto a second page is not.
+5. Target no more than {target_word_count} words total across summary/education/skills/ \
+experience/projects - this is already a conservative budget (trimmed below the master \
+resume's own length) specifically so the rendered result stays comfortably within one page. \
+There's no way to check the rendered page count before this is downloaded, so treat \
+{target_word_count} as a hard ceiling, not a target to approach: if getting there means \
+cutting a whole lower-priority entry or several bullets rather than just shortening \
+sentences, cut them. A visibly shorter one-page resume is the correct outcome; a resume \
+that spills onto a second page is not acceptable.
 
 Respond with ONLY valid JSON matching exactly this schema, nothing else - no Markdown \
 fences, no commentary before or after, no Markdown formatting characters (no "**", "##", \

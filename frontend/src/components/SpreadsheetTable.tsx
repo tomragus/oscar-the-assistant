@@ -74,7 +74,7 @@ export default function SpreadsheetTable({
   const [clearing, setClearing] = useState(false);
   const [addingRow, setAddingRow] = useState(false);
   const [notesEditorId, setNotesEditorId] = useState<string | null>(null);
-  const [downloadingDoc, setDownloadingDoc] = useState<{ appId: string; kind: DocumentKind } | null>(null);
+  const [savingDoc, setSavingDoc] = useState<{ appId: string; kind: DocumentKind } | null>(null);
   const [keywordsEditorId, setKeywordsEditorId] = useState<string | null>(null);
   const [freeResponseEditorId, setFreeResponseEditorId] = useState<string | null>(null);
   const [submitArmed, setSubmitArmed] = useState(false);
@@ -218,15 +218,15 @@ export default function SpreadsheetTable({
     }
   };
 
-  const handleDocDownload = async (appId: string, kind: DocumentKind, companyName: string | null, positionTitle: string | null) => {
-    setDownloadingDoc({ appId, kind });
+  const handleDocSave = async (appId: string, kind: DocumentKind) => {
+    setSavingDoc({ appId, kind });
     try {
-      if (kind === "resume") await api.downloadResumeDocx(appId, companyName, positionTitle);
-      else await api.exportCoverLetterDocx(appId, companyName, positionTitle);
+      if (kind === "resume") await api.saveResumeDocx(appId);
+      else await api.saveCoverLetterDocx(appId);
     } catch (e) {
       setError(String(e));
     } finally {
-      setDownloadingDoc(null);
+      setSavingDoc(null);
     }
   };
 
@@ -349,18 +349,17 @@ export default function SpreadsheetTable({
                           K
                         </button>
                         {DOC_KINDS.map((d) => {
-                          const isDownloading =
-                            downloadingDoc?.appId === row.id && downloadingDoc?.kind === d.key;
+                          const isSaving = savingDoc?.appId === row.id && savingDoc?.kind === d.key;
                           return (
                             <button
                               key={d.key}
                               type="button"
                               className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
-                              title={docs?.[d.key] ? `Download ${d.title}` : `No ${d.title.toLowerCase()} generated yet`}
-                              disabled={!docs?.[d.key] || isDownloading}
-                              onClick={() => handleDocDownload(row.id, d.key, row.company_name, row.position_title)}
+                              title={docs?.[d.key] ? `Save ${d.title} to disk` : `No ${d.title.toLowerCase()} generated yet`}
+                              disabled={!docs?.[d.key] || isSaving}
+                              onClick={() => handleDocSave(row.id, d.key)}
                             >
-                              {isDownloading ? "…" : d.label}
+                              {isSaving ? "…" : d.label}
                             </button>
                           );
                         })}
