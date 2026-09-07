@@ -160,7 +160,7 @@ textarea {
   border-color: var(--accent);
 }
 
-.tailoring-panel > button {
+.tailoring-panel-main > button {
   width: 100%;
   background: var(--accent);
   border-color: var(--accent);
@@ -170,10 +170,70 @@ textarea {
   margin-bottom: 4px;
 }
 
-.tailoring-panel > button:hover:not(:disabled) {
+.tailoring-panel-main > button:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
   color: var(--accent-contrast);
+}
+
+.tailoring-panel-split {
+  width: auto;
+  max-width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.tailoring-panel-main {
+  flex: 0 0 440px;
+  min-width: 0;
+}
+
+.tailoring-keywords-side {
+  flex: 1 1 260px;
+  min-width: 220px;
+  max-width: 320px;
+  border-right: 1px solid var(--border);
+  padding-right: 20px;
+}
+
+.tailoring-keywords-side .keyword-list {
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 14px;
+}
+
+.tailoring-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.tailoring-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fit-flag-button {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fit-flag-button:hover {
+  transform: scale(1.1);
+}
+
+.fit-note-text {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+  white-space: pre-wrap;
 }
 
 .tailoring-active-banner {
@@ -205,6 +265,16 @@ textarea {
 
 .tailoring-active-banner button:hover {
   text-decoration: underline;
+}
+
+.tailoring-submitted-card {
+  width: 100%;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 /* -- spreadsheet -- */
@@ -266,7 +336,6 @@ textarea {
 
 .tracker-table tbody tr:hover {
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-  cursor: pointer;
 }
 
 .tracker-table tbody tr.row-active {
@@ -390,6 +459,17 @@ textarea {
   font-weight: 500;
 }
 
+.add-row-button {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 6px 12px;
+}
+
+.add-row-button:hover:not(:disabled) {
+  color: var(--accent);
+}
+
 /* -- notes -- */
 
 .notes-cell-button {
@@ -483,4 +563,44 @@ textarea {
 
 .notes-modal > button {
   margin-top: 10px;
+}
+
+.document-modal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.keyword-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.keyword-list-label {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.keyword-row {
+  display: flex;
+  gap: 6px;
+}
+
+.keyword-row input {
+  flex: 1;
+}
+
+.keyword-row button {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 0 8px;
+}
+
+.keyword-row button:hover {
+  color: var(--text);
 }

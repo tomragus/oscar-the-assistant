@@ -23,6 +23,7 @@ FIELDNAMES = [
     "location",
     "point_of_contact",
     "notes",
+    "submitted",
 ]
 
 # guards read-modify-write of the CSV file against concurrent requests in
@@ -48,6 +49,10 @@ def _write_all(rows: list[dict]) -> None:
         writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
         writer.writeheader()
         writer.writerows(rows)
+
+
+def is_submitted(row: dict) -> bool:
+    return row.get("submitted") == "True"
 
 
 def list_rows() -> list[dict]:

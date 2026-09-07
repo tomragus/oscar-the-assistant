@@ -3,3 +3,4 @@ uvicorn[standard]
 anthropic
 python-multipart
 python-dotenv
+python-docx==1.2.0

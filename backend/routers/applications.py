@@ -1,9 +1,11 @@
+import shutil
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import csv_store
+from routers.documents import DOCUMENTS_DIR
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -24,10 +26,14 @@ class ApplicationIn(BaseModel):
     location: Optional[str] = None
     point_of_contact: Optional[str] = None
     notes: Optional[str] = None
+    submitted: Optional[bool] = None
 
 
 class ApplicationUpdate(BaseModel):
-    """Same fields as ApplicationIn, all optional, for partial updates."""
+    """Same fields as ApplicationIn, all optional, for partial updates.
+
+    Deliberately excludes `submitted` - that only ever changes via the dedicated
+    submit endpoint, not a generic field edit."""
 
     rating: Optional[int] = None
     status: Optional[str] = None
@@ -62,6 +68,7 @@ def _row_to_application(row: dict) -> Application:
         location=row.get("location") or None,
         point_of_contact=row.get("point_of_contact") or None,
         notes=row.get("notes") or None,
+        submitted=csv_store.is_submitted(row),
     )
 
 
@@ -105,7 +112,22 @@ def update_application(application_id: str, application: ApplicationUpdate):
     return _row_to_application(row)
 
 
+@router.post("/{application_id}/submit", response_model=Application)
+def submit_application(application_id: str):
+    row = csv_store.get_row(application_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    if csv_store.is_submitted(row):
+        raise HTTPException(status_code=409, detail="Application already submitted")
+    row = csv_store.update_row(application_id, {"submitted": "True", "status": "applied"})
+    if row is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return _row_to_application(row)
+
+
 @router.delete("/{application_id}", status_code=204)
 def delete_application(application_id: str):
     if not csv_store.delete_row(application_id):
         raise HTTPException(status_code=404, detail="Application not found")
+    # deleting a row also wipes its generated documents (resume/cover letter/free response)
+    shutil.rmtree(DOCUMENTS_DIR / application_id, ignore_errors=True)
