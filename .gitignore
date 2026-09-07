@@ -17,6 +17,9 @@ frontend/dist/
 # Office lock files
 ~$*
 
+# Server output from start-oscar.command
+logs/
+
 # Claude Code local agent state
 .claude/
 
