@@ -10,7 +10,9 @@ DEFAULT_DRAFT = {
     # currently shows - the question/answer pairs themselves live there, not here.
     "active_free_response_index": 0,
     "keywords": None,
-    "fit_note": None,
+    # independent "does this job description fit the career context" check, not tied to
+    # resume generation - {"verdict": str, "justification": str} or None
+    "fit_check": None,
 }
 
 
@@ -30,6 +32,11 @@ def read_draft(application_id: str) -> dict:
         # documents-side list empty.
         draft.pop("question", None)
         draft["active_free_response_index"] = 0
+    if "fit_note" in draft:
+        # migrate the old keyword-mismatch note (only ever written when the fit was
+        # weak) into the new verdict-labeled shape
+        old_note = draft.pop("fit_note")
+        draft["fit_check"] = {"verdict": "Possible mismatch", "justification": old_note} if old_note else None
     return draft
 
 

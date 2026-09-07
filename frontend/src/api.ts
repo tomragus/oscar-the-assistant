@@ -30,9 +30,14 @@ export interface FreeResponseEntry {
 }
 
 export interface Documents {
-  resume: string | null;
-  cover_letter: string | null;
+  resume: boolean;
+  cover_letter: boolean;
   free_response: FreeResponseEntry[];
+}
+
+export interface FitCheck {
+  verdict: string;
+  justification: string;
 }
 
 // per-application tailoring draft, persisted to disk so it survives switching rows,
@@ -41,7 +46,9 @@ export interface TailoringDraft {
   mode: TailoringMode;
   job_description: string;
   keywords: string[] | null;
-  fit_note: string | null;
+  // independent of resume generation - assesses the job description against career
+  // context directly; cleared whenever the job description changes
+  fit_check: FitCheck | null;
   // which entry in this application's documents.free_response list the Tailor panel
   // currently shows - the question/answer pairs themselves live there, not here
   active_free_response_index: number;
@@ -78,25 +85,6 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-// shared by the live preview pane and the actual download/export button, so both always
-// render through the exact same backend code path - no separate preview formatting to
-// drift out of sync with what gets downloaded.
-function fetchResumeDocxPreview(applicationId: string, content: string): Promise<Blob> {
-  return requestBlob(`/applications/${applicationId}/documents/resume/docx/preview`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
-  });
-}
-
-function fetchCoverLetterDocx(applicationId: string, content: string): Promise<Blob> {
-  return requestBlob(`/applications/${applicationId}/documents/cover_letter/docx`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
-  });
-}
-
 export const api = {
   health: () => request<{ status: string }>("/health"),
 
@@ -114,29 +102,32 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ job_description: jobDescription }),
     }),
-  generateResume: (jobDescription: string, keywords: string[]) =>
-    request<{ content: string; fit_note: string | null }>("/generate/resume", {
-      method: "POST",
-      body: JSON.stringify({ job_description: jobDescription, keywords }),
-    }),
-  generateCoverLetter: (jobDescription: string) =>
-    request<{ content: string }>("/generate/cover-letter", {
-      method: "POST",
-      body: JSON.stringify({ job_description: jobDescription }),
-    }),
   generateFreeResponse: (jobDescription: string, question: string) =>
     request<{ content: string }>("/generate/free-response", {
       method: "POST",
       body: JSON.stringify({ job_description: jobDescription, question }),
     }),
+  checkFit: (jobDescription: string) =>
+    request<FitCheck>("/generate/fit-check", {
+      method: "POST",
+      body: JSON.stringify({ job_description: jobDescription }),
+    }),
+
+  // fused generate+persist: the backend calls the AI, renders straight to .docx, and
+  // saves it server-side - the frontend never sees Markdown for these two document types.
+  generateResumeDocx: (applicationId: string, jobDescription: string, keywords: string[]) =>
+    request<void>(`/applications/${applicationId}/documents/resume/generate`, {
+      method: "POST",
+      body: JSON.stringify({ job_description: jobDescription, keywords }),
+    }),
+  generateCoverLetterDocx: (applicationId: string, jobDescription: string) =>
+    request<void>(`/applications/${applicationId}/documents/cover_letter/generate`, {
+      method: "POST",
+      body: JSON.stringify({ job_description: jobDescription }),
+    }),
 
   getApplicationDocuments: (applicationId: string) =>
     request<Documents>(`/applications/${applicationId}/documents`),
-  saveApplicationDocument: (applicationId: string, kind: DocumentKind, content: string) =>
-    request<{ content: string }>(`/applications/${applicationId}/documents/${kind}`, {
-      method: "PUT",
-      body: JSON.stringify({ content }),
-    }),
   saveFreeResponses: (applicationId: string, entries: FreeResponseEntry[]) =>
     request<{ entries: FreeResponseEntry[] }>(`/applications/${applicationId}/documents/free_response`, {
       method: "PUT",
@@ -152,31 +143,13 @@ export const api = {
   submitApplication: (applicationId: string) =>
     request<Application>(`/applications/${applicationId}/submit`, { method: "POST" }),
 
-  // the resume docx endpoint's shrink loop needs the job description + keyword list a
-  // resume was last generated from, hence accepting the draft directly here.
-  downloadResumeDocx: async (
-    applicationId: string,
-    meta?: Pick<TailoringDraft, "job_description" | "keywords">,
-  ) => {
-    const params = new URLSearchParams();
-    if (meta?.keywords?.length) {
-      params.set("job_description", meta.job_description);
-      meta.keywords.forEach((k) => params.append("keywords", k));
-    }
-    const qs = params.toString();
-    const blob = await requestBlob(
-      `/applications/${applicationId}/documents/resume/docx${qs ? `?${qs}` : ""}`,
-    );
+  downloadResumeDocx: async (applicationId: string) => {
+    const blob = await requestBlob(`/applications/${applicationId}/documents/resume/docx`);
     saveBlob(blob, `resume_${applicationId}.docx`);
   },
 
-  exportCoverLetterDocx: async (applicationId: string, content: string) => {
-    const blob = await fetchCoverLetterDocx(applicationId, content);
+  exportCoverLetterDocx: async (applicationId: string) => {
+    const blob = await requestBlob(`/applications/${applicationId}/documents/cover_letter/docx`);
     saveBlob(blob, `cover_letter_${applicationId}.docx`);
   },
-
-  // live preview pane: pure renders, no persistence, no AI calls - safe to call on every
-  // debounced edit
-  previewResumeDocx: fetchResumeDocxPreview,
-  previewCoverLetterDocx: fetchCoverLetterDocx,
 };

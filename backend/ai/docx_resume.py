@@ -168,13 +168,6 @@ def render_resume_docx(markdown_text: str) -> BytesIO:
     return buf
 
 
-def _content_word_count(markdown_text: str) -> int:
+def content_word_count(markdown_text: str) -> int:
     stripped = re.sub(r"[#*_`]", "", markdown_text)
     return len(stripped.split())
-
-
-def fits_one_page(markdown_text: str, baseline_markdown: str, tolerance: float = 1.12) -> bool:
-    """Heuristic one-page check: python-docx can't report rendered page count, so this
-    compares word count against the master resume's own word count (a resume already
-    known to fit one page) with a tolerance margin for wording/section differences."""
-    return _content_word_count(markdown_text) <= _content_word_count(baseline_markdown) * tolerance

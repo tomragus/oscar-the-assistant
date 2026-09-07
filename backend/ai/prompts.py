@@ -10,6 +10,8 @@ letter and free-response generation only need the career context, since
 they're new prose rather than a reshaped copy of the resume.
 """
 
+from datetime import date
+
 BASE_SYSTEM = """You are a career assistant helping a job applicant prepare application materials.
 
 Ground everything you write in the context below - it reflects the applicant's actual \
@@ -73,12 +75,11 @@ def resume_prompt(
     career_context: str,
     job_description: str,
     keywords: list[str],
-    shrink_hint: str | None = None,
+    target_word_count: int,
 ) -> tuple[str, str]:
     system = BASE_SYSTEM.format(context_block=_resume_context_block(master_resume, career_context))
     keyword_list = "\n".join(f"- {k}" for k in keywords)
     headers = ", ".join(f'"## {h}"' for h in RESUME_SECTION_HEADERS)
-    shrink_block = f"\n\nIMPORTANT - this is a re-generation to make the resume shorter: {shrink_hint}\n" if shrink_hint else ""
     user = f"""Here is a job description:
 
 {job_description.strip()}
@@ -105,29 +106,92 @@ in the master resume (e.g. a role got condensed down and left out a detail that 
 here), pull it in as a new or expanded bullet point.
 4. Do not fabricate anything the job description or keyword list calls for that isn't \
 supported by either source.
-5. If, after doing your best, most of the keywords still can't be authentically worked in \
-because the career context doesn't genuinely support them, add one final section titled \
-"## Fit Note" with a short, honest paragraph flagging that this role may not be a great \
-fit and briefly saying why. Omit this section entirely when the fit is reasonable.{shrink_block}
+5. Target roughly {target_word_count} words total (matching the master resume's own \
+length, since that's known to fit one page). There's no way to check the rendered page \
+count before this is downloaded, so if you're unsure whether you're over or under, \
+undershoot rather than overshoot - a slightly short resume is fine, a resume that spills \
+onto a second page is not.
 """
     return system, user
 
 
-def cover_letter_prompt(career_context: str, job_description: str) -> tuple[str, str]:
+# the exact verdict strings the fit-check prompt is instructed to use - kept here so
+# ai/client.py's parsing and the frontend's verdict-based styling both reference one
+# source of truth instead of duplicating the literal strings.
+FIT_CHECK_GOOD = "Good fit"
+FIT_CHECK_MISMATCH = "Possible mismatch"
+
+
+def fit_check_prompt(career_context: str, job_description: str) -> tuple[str, str]:
     system = BASE_SYSTEM.format(context_block=_career_context_block(career_context))
     user = f"""Here is a job description:
 
 {job_description.strip()}
 
-Write a first-draft cover letter (in Markdown) for this role, grounded in the career \
-context. This is an explicit starting draft for the applicant to rewrite by hand, not \
-final copy - keep it concise (3-4 short paragraphs) and avoid generic filler.
+Assess how well this applicant's actual background (per the career context above) fits \
+this specific role. Be honest and direct - this is for the applicant's own use in \
+deciding whether to apply, not a marketing exercise. Do not soften a real mismatch just \
+to be encouraging.
 
-Follow this rough structure: an opening paragraph stating interest in the role with a \
-one-line summary of fit, a middle paragraph highlighting one specific, relevant \
-achievement (with a concrete result where the career context supports one), a paragraph \
-connecting the background to something specific about this company or role, and a short \
-closing paragraph thanking them and inviting next steps.
+Respond in exactly this format, nothing else:
+
+Verdict: {FIT_CHECK_GOOD} OR {FIT_CHECK_MISMATCH}
+<a short paragraph (2-4 sentences) justifying the verdict, citing specific things from \
+the career context that do or don't line up with what the job description asks for>
+"""
+    return system, user
+
+
+# these don't change per-application, so they're written directly rather than parsed
+# out of master_resume.md on every cover letter
+APPLICANT_NAME = "Tom Ragus"
+APPLICANT_PHONE = "(310) 426-4950"
+APPLICANT_EMAIL = "tragus@ucsd.edu"
+APPLICANT_LOCATION = "San Diego, CA"
+
+
+def cover_letter_header(company_name: str, hiring_manager: str) -> str:
+    """The header block (name/contact/date/recipient) and salutation, built directly
+    from known facts instead of asking the model to reproduce them."""
+    today = date.today()
+    today_str = f"{today:%B} {today.day}, {today.year}"
+    lines = [
+        APPLICANT_NAME,
+        f"{APPLICANT_PHONE} | {APPLICANT_EMAIL} | {APPLICANT_LOCATION}",
+        today_str,
+        hiring_manager,
+        company_name,
+        "",
+        f"Dear {hiring_manager},",
+    ]
+    return "\n".join(lines)
+
+
+def cover_letter_closing() -> str:
+    return f"Sincerely,\n{APPLICANT_NAME}"
+
+
+def cover_letter_prompt(career_context: str, job_description: str, company_name: str) -> tuple[str, str]:
+    system = BASE_SYSTEM.format(context_block=_career_context_block(career_context))
+    user = f"""Here is a job description for a role at {company_name}:
+
+{job_description.strip()}
+
+Write the BODY of a first-draft cover letter (in Markdown) for this role, grounded in the \
+career context. Output only the body paragraphs, one per line, no Markdown headings - do \
+NOT include a header block, name, contact info, date, salutation ("Dear ..."), or a \
+closing sign-off ("Sincerely," plus name); those are added separately. This is an \
+explicit starting draft for the applicant to rewrite by hand, not final copy - keep it \
+concise (3 short paragraphs) and avoid generic filler.
+
+Follow this structure:
+
+1. An opening paragraph stating interest in the role at {company_name} with a one-line \
+summary of fit.
+2. A middle paragraph highlighting one specific, relevant achievement (with a concrete \
+result where the career context supports one).
+3. A paragraph connecting the background to something specific about {company_name} or \
+this role, and thanking them for their consideration.
 
 Keep the tone professional, not conversational - a cover letter is a formal written \
 document, not spoken language. Avoid casual interjections like "actually," "honestly," \

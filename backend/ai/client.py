@@ -9,10 +9,9 @@ import anthropic
 
 from . import prompts
 
-# the resume prompt asks the model to append this section (see prompts.py) when the
-# career context can't authentically support most of the ATS keywords - split out here
-# so it never ends up in the saved/downloaded resume itself, only in the API response.
-FIT_NOTE_RE = re.compile(r"\n##\s*Fit Note\s*\n(.*)", re.IGNORECASE | re.DOTALL)
+# the fit-check prompt (see prompts.py) is instructed to always start with this exact
+# line, so the verdict can be split from its justification.
+FIT_CHECK_RE = re.compile(r"^\s*Verdict:\s*(.+?)\s*\n+(.*)", re.DOTALL)
 
 # the free-response prompt asks the model to output only the answer, but it sometimes
 # restates the question as a leading Markdown heading anyway - strip that defensively.
@@ -54,31 +53,37 @@ def extract_ats_keywords(job_description: str) -> list[str]:
     return [line for line in lines if line]
 
 
-def _split_fit_note(markdown_text: str) -> tuple[str, str | None]:
-    m = FIT_NOTE_RE.search(markdown_text)
-    if not m:
-        return markdown_text, None
-    fit_note = m.group(1).strip() or None
-    content = markdown_text[: m.start()].rstrip() + "\n"
-    return content, fit_note
-
-
 def generate_resume(
     master_resume: str,
     career_context: str,
     job_description: str,
     keywords: list[str],
-    shrink_hint: str | None = None,
-) -> tuple[str, str | None]:
-    """Returns (resume_markdown, fit_note) - fit_note is None when the role looks like a
-    reasonable fit for the given keywords."""
-    system, user = prompts.resume_prompt(master_resume, career_context, job_description, keywords, shrink_hint)
-    return _split_fit_note(_complete(system, user))
-
-
-def generate_cover_letter(career_context: str, job_description: str) -> str:
-    system, user = prompts.cover_letter_prompt(career_context, job_description)
+    target_word_count: int,
+) -> str:
+    system, user = prompts.resume_prompt(master_resume, career_context, job_description, keywords, target_word_count)
     return _complete(system, user)
+
+
+def check_fit(career_context: str, job_description: str) -> tuple[str, str]:
+    """Returns (verdict, justification) - verdict is one of prompts.FIT_CHECK_GOOD /
+    prompts.FIT_CHECK_MISMATCH (or the model's raw first line, defensively, if it doesn't
+    follow the requested format)."""
+    system, user = prompts.fit_check_prompt(career_context, job_description)
+    raw = _complete(system, user).strip()
+    m = FIT_CHECK_RE.match(raw)
+    if not m:
+        return raw, ""
+    return m.group(1).strip(), m.group(2).strip()
+
+
+def generate_cover_letter(
+    career_context: str, job_description: str, company_name: str, hiring_manager: str
+) -> str:
+    system, user = prompts.cover_letter_prompt(career_context, job_description, company_name)
+    body = _complete(system, user).strip()
+    header = prompts.cover_letter_header(company_name, hiring_manager)
+    closing = prompts.cover_letter_closing()
+    return f"{header}\n\n{body}\n\n{closing}"
 
 
 def generate_free_response(career_context: str, job_description: str, question: str) -> str:

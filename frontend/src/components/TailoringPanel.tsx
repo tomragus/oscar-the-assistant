@@ -17,11 +17,14 @@ const MODES: { key: TailoringMode; label: string }[] = [
 
 const EMPTY_FREE_RESPONSE: FreeResponseEntry = { question: "", answer: null };
 
+// mirrors prompts.FIT_CHECK_GOOD on the backend
+const FIT_CHECK_GOOD = "Good fit";
+
 const DEFAULT_DRAFT: TailoringDraft = {
   mode: "resume",
   job_description: "",
   keywords: null,
-  fit_note: null,
+  fit_check: null,
   active_free_response_index: 0,
 };
 
@@ -31,7 +34,7 @@ interface TailoringPanelProps {
   onDraftChange: (draft: TailoringDraft) => void;
   freeResponses: FreeResponseEntry[];
   onFreeResponsesChange: (entries: FreeResponseEntry[]) => void;
-  onGenerated: (kind: DocumentKind, content: string) => void;
+  onGenerated: (kind: DocumentKind) => void;
   onClearActive: () => void;
 }
 
@@ -46,12 +49,13 @@ export default function TailoringPanel({
 }: TailoringPanelProps) {
   const [generating, setGenerating] = useState(false);
   const [extracting, setExtracting] = useState(false);
+  const [checkingFit, setCheckingFit] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showFitNote, setShowFitNote] = useState(false);
+  const [showFitCheck, setShowFitCheck] = useState(false);
 
   // the draft may not have loaded yet for a newly-selected application
   const current = draft ?? DEFAULT_DRAFT;
-  const { mode, job_description: jobDescription, keywords, fit_note: fitNote } = current;
+  const { mode, job_description: jobDescription, keywords, fit_check: fitCheck } = current;
 
   // there's always at least one question slot to show/edit, even before anything's saved
   const entries = freeResponses.length > 0 ? freeResponses : [EMPTY_FREE_RESPONSE];
@@ -76,11 +80,25 @@ export default function TailoringPanel({
     setExtracting(true);
     try {
       const { keywords: extracted } = await api.extractResumeKeywords(jobDescription);
-      onDraftChange({ ...current, keywords: extracted, fit_note: null });
+      onDraftChange({ ...current, keywords: extracted });
     } catch (e) {
       setError(String(e));
     } finally {
       setExtracting(false);
+    }
+  };
+
+  const checkFit = async () => {
+    if (!activeApplication) return;
+    setError(null);
+    setCheckingFit(true);
+    try {
+      const result = await api.checkFit(jobDescription);
+      onDraftChange({ ...current, fit_check: result });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setCheckingFit(false);
     }
   };
 
@@ -121,19 +139,20 @@ export default function TailoringPanel({
   };
 
   const generate = async () => {
+    if (!activeApplication) return;
     setError(null);
     setGenerating(true);
     try {
       if (mode === "resume") {
         const cleanKeywords = (keywords ?? []).map((k) => k.trim()).filter(Boolean);
-        const generated = await api.generateResume(jobDescription, cleanKeywords);
-        if (activeApplication) onGenerated(mode, generated.content);
-        onDraftChange({ ...current, keywords: cleanKeywords, fit_note: generated.fit_note });
+        await api.generateResumeDocx(activeApplication.id, jobDescription, cleanKeywords);
+        onGenerated(mode);
+        onDraftChange({ ...current, keywords: cleanKeywords });
         return;
       }
       if (mode === "cover_letter") {
-        const { content } = await api.generateCoverLetter(jobDescription);
-        if (activeApplication) onGenerated(mode, content);
+        await api.generateCoverLetterDocx(activeApplication.id, jobDescription);
+        onGenerated(mode);
         return;
       }
       const { content } = await api.generateFreeResponse(jobDescription, activeFrEntry.question);
@@ -167,22 +186,20 @@ export default function TailoringPanel({
     </div>
   );
 
-  const showFitFlag = mode === "resume" && !!fitNote;
-
-  // reset so a stale "seen" state doesn't auto-open the modal next time a fit note
-  // appears (e.g. after switching modes/applications or regenerating)
+  // reset so a stale "seen" state doesn't auto-open the modal next time a fit check
+  // result appears (e.g. after switching applications or re-checking)
   useEffect(() => {
-    if (!showFitFlag) setShowFitNote(false);
-  }, [showFitFlag]);
+    if (!fitCheck) setShowFitCheck(false);
+  }, [fitCheck]);
 
-  useEscapeToClose(() => setShowFitNote(false));
+  useEscapeToClose(() => setShowFitCheck(false));
 
   if (activeApplication?.submitted) {
     return (
       <div className="tailoring-wrap">
         <div className="tailoring-panel">
           <div className="tailoring-panel-main">
-            <h2>Tailor</h2>
+            <h2>Tailoring Suite</h2>
             {activeBanner}
             <div className="tailoring-submitted-card">
               <p>
@@ -219,20 +236,7 @@ export default function TailoringPanel({
       )}
 
       <div className="tailoring-panel-main">
-      <div className="tailoring-panel-title">
-        <h2>Tailor</h2>
-        {showFitFlag && (
-          <button
-            type="button"
-            className="fit-flag-button"
-            title="Possible fit concern — click to view"
-            aria-label="Possible fit concern — click to view"
-            onClick={() => setShowFitNote(true)}
-          >
-            🚩
-          </button>
-        )}
-      </div>
+      <h2>Tailoring Suite</h2>
 
       {activeBanner}
 
@@ -252,10 +256,30 @@ export default function TailoringPanel({
           onDraftChange({
             ...current,
             job_description: e.target.value,
+            fit_check: null,
             ...(mode === "resume" ? { keywords: null } : {}),
           })
         }
       />
+
+      <div className="fit-check-row">
+        <button
+          type="button"
+          onClick={checkFit}
+          disabled={activeApplication === null || jobDescription.trim() === "" || checkingFit}
+        >
+          {checkingFit ? "Checking fit..." : "Fit Check"}
+        </button>
+        {fitCheck && (
+          <button
+            type="button"
+            className={fitCheck.verdict === FIT_CHECK_GOOD ? "fit-check-badge good" : "fit-check-badge mismatch"}
+            onClick={() => setShowFitCheck(true)}
+          >
+            {fitCheck.verdict === FIT_CHECK_GOOD ? "✅" : "🚩"} {fitCheck.verdict}
+          </button>
+        )}
+      </div>
 
       {mode === "free_response" && (
         <>
@@ -315,16 +339,16 @@ export default function TailoringPanel({
       </div>
       </div>
 
-      {showFitNote && fitNote && (
-        <div className="notes-modal-backdrop" onClick={() => setShowFitNote(false)}>
+      {showFitCheck && fitCheck && (
+        <div className="notes-modal-backdrop" onClick={() => setShowFitCheck(false)}>
           <div className="notes-modal" onClick={(e) => e.stopPropagation()}>
             <div className="notes-modal-header">
-              <h3>Possible fit concern</h3>
-              <button type="button" onClick={() => setShowFitNote(false)} aria-label="Close">
+              <h3>{fitCheck.verdict}</h3>
+              <button type="button" onClick={() => setShowFitCheck(false)} aria-label="Close">
                 ✕
               </button>
             </div>
-            <p className="fit-note-text">{fitNote}</p>
+            <p className="fit-check-text">{fitCheck.justification}</p>
           </div>
         </div>
       )}

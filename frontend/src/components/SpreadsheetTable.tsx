@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { renderAsync } from "docx-preview";
 import {
   api,
   type Application,
@@ -13,10 +12,6 @@ import { useEscapeToClose } from "../hooks";
 
 // how long the "Submit" button stays armed before auto-reverting if not confirmed
 const SUBMIT_ARM_TIMEOUT_MS = 4000;
-
-// live docx preview: wait for a pause in typing before re-rendering, so every keystroke
-// doesn't trigger a request
-const DOCX_PREVIEW_DEBOUNCE_MS = 400;
 
 // dev-only "wipe everything" escape hatch - requires a second click plus typing this
 // exact phrase, since it deletes every application and generated document with no undo
@@ -79,7 +74,7 @@ export default function SpreadsheetTable({
   const [clearing, setClearing] = useState(false);
   const [addingRow, setAddingRow] = useState(false);
   const [notesEditorId, setNotesEditorId] = useState<string | null>(null);
-  const [docEditor, setDocEditor] = useState<{ appId: string; kind: DocumentKind } | null>(null);
+  const [downloadingDoc, setDownloadingDoc] = useState<{ appId: string; kind: DocumentKind } | null>(null);
   const [keywordsEditorId, setKeywordsEditorId] = useState<string | null>(null);
   const [freeResponseEditorId, setFreeResponseEditorId] = useState<string | null>(null);
   const [submitArmed, setSubmitArmed] = useState(false);
@@ -223,19 +218,22 @@ export default function SpreadsheetTable({
     }
   };
 
-  const handleDocSave = async (appId: string, kind: DocumentKind, content: string) => {
-    onDocsUpdated(appId, { ...(docsByAppId[appId] ?? { resume: null, cover_letter: null, free_response: [] }), [kind]: content });
+  const handleDocDownload = async (appId: string, kind: DocumentKind) => {
+    setDownloadingDoc({ appId, kind });
     try {
-      await api.saveApplicationDocument(appId, kind, content);
+      if (kind === "resume") await api.downloadResumeDocx(appId);
+      else await api.exportCoverLetterDocx(appId);
     } catch (e) {
       setError(String(e));
+    } finally {
+      setDownloadingDoc(null);
     }
   };
 
   const handleFreeResponseSave = async (appId: string, index: number, answer: string) => {
     const entries = docsByAppId[appId]?.free_response ?? [];
     const updated = entries.map((e, i) => (i === index ? { ...e, answer } : e));
-    onDocsUpdated(appId, { ...(docsByAppId[appId] ?? { resume: null, cover_letter: null, free_response: [] }), free_response: updated });
+    onDocsUpdated(appId, { ...(docsByAppId[appId] ?? { resume: false, cover_letter: false, free_response: [] }), free_response: updated });
     try {
       await api.saveFreeResponses(appId, updated);
     } catch (e) {
@@ -350,18 +348,22 @@ export default function SpreadsheetTable({
                         >
                           K
                         </button>
-                        {DOC_KINDS.map((d) => (
-                          <button
-                            key={d.key}
-                            type="button"
-                            className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
-                            title={docs?.[d.key] ? d.title : `No ${d.title.toLowerCase()} saved yet`}
-                            disabled={!docs?.[d.key]}
-                            onClick={() => setDocEditor({ appId: row.id, kind: d.key })}
-                          >
-                            {d.label}
-                          </button>
-                        ))}
+                        {DOC_KINDS.map((d) => {
+                          const isDownloading =
+                            downloadingDoc?.appId === row.id && downloadingDoc?.kind === d.key;
+                          return (
+                            <button
+                              key={d.key}
+                              type="button"
+                              className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
+                              title={docs?.[d.key] ? `Download ${d.title}` : `No ${d.title.toLowerCase()} generated yet`}
+                              disabled={!docs?.[d.key] || isDownloading}
+                              onClick={() => handleDocDownload(row.id, d.key)}
+                            >
+                              {isDownloading ? "…" : d.label}
+                            </button>
+                          );
+                        })}
                         <button
                           type="button"
                           className={hasFreeResponses ? "doc-pill filled" : "doc-pill"}
@@ -430,24 +432,6 @@ export default function SpreadsheetTable({
           onClose={() => setNotesEditorId(null)}
         />
       )}
-
-      {docEditor && (() => {
-        const editorRow = rows.find((r) => r.id === docEditor.appId)!;
-        const editorDraft = draftByAppId[docEditor.appId];
-        return (
-          <DocumentModal
-            title={DOC_KINDS.find((d) => d.key === docEditor.kind)!.title}
-            kind={docEditor.kind}
-            applicationId={docEditor.appId}
-            row={editorRow}
-            value={docsByAppId[docEditor.appId]?.[docEditor.kind] ?? ""}
-            resumeMeta={editorDraft?.keywords ? editorDraft : undefined}
-            readOnly={!!editorRow.submitted}
-            onChange={(value) => handleDocSave(docEditor.appId, docEditor.kind, value)}
-            onClose={() => setDocEditor(null)}
-          />
-        );
-      })()}
 
       {keywordsEditorId && (
         <KeywordsModal
@@ -621,139 +605,3 @@ function FreeResponseModal({
   );
 }
 
-function DocumentModal({
-  title,
-  kind,
-  applicationId,
-  row,
-  value,
-  resumeMeta,
-  readOnly,
-  onChange,
-  onClose,
-}: {
-  title: string;
-  kind: DocumentKind;
-  applicationId: string;
-  row: Application;
-  value: string;
-  resumeMeta?: TailoringDraft;
-  readOnly?: boolean;
-  onChange: (value: string) => void;
-  onClose: () => void;
-}) {
-  useEscapeToClose(onClose);
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
-
-  const subtitle = [row.position_title, row.company_name].filter(Boolean).join(" at ");
-  const copy = () => value && navigator.clipboard.writeText(value);
-
-  const downloadResumeDocx = async () => {
-    setExportError(null);
-    setExporting(true);
-    try {
-      await api.downloadResumeDocx(applicationId, resumeMeta);
-    } catch (e) {
-      setExportError(String(e));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const exportCoverLetterDocx = async () => {
-    setExportError(null);
-    setExporting(true);
-    try {
-      await api.exportCoverLetterDocx(applicationId, value);
-    } catch (e) {
-      setExportError(String(e));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  return (
-    <div className="notes-modal-backdrop" onClick={onClose}>
-      <div className="notes-modal notes-modal-wide" onClick={(e) => e.stopPropagation()}>
-        <div className="notes-modal-header">
-          <h3>
-            {title}
-            {subtitle && <span className="notes-modal-subtitle"> — {subtitle}</span>}
-          </h3>
-          <button type="button" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
-        <div className="document-modal-split">
-          <textarea
-            className="document-modal-markdown"
-            autoFocus
-            rows={16}
-            readOnly={readOnly}
-            placeholder={`No ${title.toLowerCase()} saved yet — generate one in the Tailor panel with this row active.`}
-            value={value}
-            onChange={readOnly ? undefined : (e) => onChange(e.target.value)}
-          />
-          <DocxPreviewPane applicationId={applicationId} kind={kind} content={value} />
-        </div>
-        {exportError && <p className="error">{exportError}</p>}
-        <div className="document-modal-actions">
-          <button type="button" onClick={copy} disabled={!value}>
-            Copy
-          </button>
-          {kind === "resume" && (
-            <button type="button" onClick={downloadResumeDocx} disabled={!value || exporting}>
-              {exporting ? "Downloading..." : "Download .docx"}
-            </button>
-          )}
-          {kind === "cover_letter" && (
-            <button type="button" onClick={exportCoverLetterDocx} disabled={!value || exporting}>
-              {exporting ? "Exporting..." : "Export as .docx"}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DocxPreviewPane({
-  applicationId,
-  kind,
-  content,
-}: {
-  applicationId: string;
-  kind: DocumentKind;
-  content: string;
-}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const requestIdRef = useRef(0);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const requestId = ++requestIdRef.current;
-    const timeout = setTimeout(async () => {
-      try {
-        const blob =
-          kind === "resume"
-            ? await api.previewResumeDocx(applicationId, content)
-            : await api.previewCoverLetterDocx(applicationId, content);
-        if (requestId !== requestIdRef.current || !containerRef.current) return;
-        containerRef.current.innerHTML = "";
-        await renderAsync(blob, containerRef.current, containerRef.current, { inWrapper: true });
-        if (requestId === requestIdRef.current) setError(null);
-      } catch (e) {
-        if (requestId === requestIdRef.current) setError(String(e));
-      }
-    }, DOCX_PREVIEW_DEBOUNCE_MS);
-    return () => clearTimeout(timeout);
-  }, [applicationId, kind, content]);
-
-  return (
-    <div className="docx-preview-pane">
-      {error && <p className="error">{error}</p>}
-      <div ref={containerRef} className="docx-preview-container" />
-    </div>
-  );
-}

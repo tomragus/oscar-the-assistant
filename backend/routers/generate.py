@@ -4,7 +4,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import career_context
-import master_resume
 from ai import client as ai_client
 
 router = APIRouter(prefix="/generate", tags=["generate"])
@@ -17,7 +16,6 @@ class GenerateRequest(BaseModel):
 
 class GeneratedDocument(BaseModel):
     content: str
-    fit_note: Optional[str] = None  # resume-only: set when the ATS keywords don't line up well
 
 
 class KeywordRequest(BaseModel):
@@ -28,9 +26,9 @@ class KeywordsResponse(BaseModel):
     keywords: list[str]
 
 
-class ResumeGenerateRequest(BaseModel):
-    job_description: str
-    keywords: list[str]  # reviewed/edited keyword list from POST /resume/keywords
+class FitCheckResponse(BaseModel):
+    verdict: str
+    justification: str
 
 
 @router.post("/resume/keywords", response_model=KeywordsResponse)
@@ -39,18 +37,10 @@ def extract_resume_keywords(body: KeywordRequest):
     return KeywordsResponse(keywords=keywords)
 
 
-@router.post("/resume", response_model=GeneratedDocument)
-def generate_resume(body: ResumeGenerateRequest):
-    content, fit_note = ai_client.generate_resume(
-        master_resume.read_resume(), career_context.read_context(), body.job_description, body.keywords
-    )
-    return GeneratedDocument(content=content, fit_note=fit_note)
-
-
-@router.post("/cover-letter", response_model=GeneratedDocument)
-def generate_cover_letter(body: GenerateRequest):
-    content = ai_client.generate_cover_letter(career_context.read_context(), body.job_description)
-    return GeneratedDocument(content=content)
+@router.post("/fit-check", response_model=FitCheckResponse)
+def check_fit(body: KeywordRequest):
+    verdict, justification = ai_client.check_fit(career_context.read_context(), body.job_description)
+    return FitCheckResponse(verdict=verdict, justification=justification)
 
 
 @router.post("/free-response", response_model=GeneratedDocument)

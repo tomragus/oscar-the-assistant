@@ -10,7 +10,7 @@ import {
 import SpreadsheetTable from "./components/SpreadsheetTable";
 import TailoringPanel from "./components/TailoringPanel";
 
-const EMPTY_DOCUMENTS: Documents = { resume: null, cover_letter: null, free_response: [] };
+const EMPTY_DOCUMENTS: Documents = { resume: false, cover_letter: false, free_response: [] };
 
 function App() {
   const [activeApplication, setActiveApplication] = useState<Application | null>(null);
@@ -47,11 +47,10 @@ function App() {
     setDocsByAppId((prev) => ({ ...prev, [id]: docs }));
   }, []);
 
-  const handleGenerated = (kind: DocumentKind, content: string) => {
+  const handleGenerated = (kind: DocumentKind) => {
     if (!activeApplication) return;
     const id = activeApplication.id;
-    handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), [kind]: content });
-    api.saveApplicationDocument(id, kind, content).catch(() => {});
+    handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), [kind]: true });
   };
 
   const handleFreeResponsesChange = (entries: FreeResponseEntry[]) => {

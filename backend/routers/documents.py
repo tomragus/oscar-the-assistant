@@ -2,8 +2,8 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import career_context
@@ -16,22 +16,25 @@ from ai import docx_cover_letter, docx_resume
 router = APIRouter(prefix="/applications/{application_id}/documents", tags=["documents"])
 
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-# each shrink retry is a paid API call, so this stays small
-MAX_SHRINK_RETRIES = 3
 
 DOCUMENTS_DIR = Path(__file__).parent.parent / "data" / "documents"
 
-# resume/cover letter are each a single generated document; free response can have
+# resume/cover letter are each a single generated .docx; free response can have
 # several question/answer pairs, so it's stored separately as a JSON list.
-FILENAMES = {
-    "resume": "resume.md",
-    "cover_letter": "cover_letter.md",
+DOCX_FILENAMES = {
+    "resume": "resume.docx",
+    "cover_letter": "cover_letter.docx",
 }
 FREE_RESPONSE_FILENAME = "free_responses.json"
 
 
-class DocumentIn(BaseModel):
-    content: str
+class ResumeGenerateRequest(BaseModel):
+    job_description: str
+    keywords: list[str]
+
+
+class CoverLetterGenerateRequest(BaseModel):
+    job_description: str
 
 
 class FreeResponseEntry(BaseModel):
@@ -43,9 +46,20 @@ class FreeResponsesIn(BaseModel):
     entries: list[FreeResponseEntry]
 
 
-def _require_application(application_id: str) -> None:
-    if csv_store.get_row(application_id) is None:
+def _get_row_or_404(application_id: str) -> dict:
+    row = csv_store.get_row(application_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Application not found")
+    return row
+
+
+def _require_application(application_id: str) -> None:
+    _get_row_or_404(application_id)
+
+
+def _require_not_submitted(row: dict) -> None:
+    if csv_store.is_submitted(row):
+        raise HTTPException(status_code=403, detail="Application is submitted; documents are locked")
 
 
 def _read_free_responses(application_id: str) -> list[dict]:
@@ -60,15 +74,12 @@ def get_documents(application_id: str):
     _require_application(application_id)
     app_dir = DOCUMENTS_DIR / application_id
     result = {}
-    for kind, filename in FILENAMES.items():
-        path = app_dir / filename
-        result[kind] = path.read_text() if path.exists() else None
+    for kind, filename in DOCX_FILENAMES.items():
+        result[kind] = (app_dir / filename).exists()
     result["free_response"] = _read_free_responses(application_id)
     return result
 
 
-# must be declared before the "/{kind}" PUT route below, or a PUT to "/draft" would
-# match "/{kind}" with kind="draft" first (Starlette matches routes in declaration order)
 @router.get("/draft")
 def get_draft(application_id: str):
     _require_application(application_id)
@@ -77,22 +88,16 @@ def get_draft(application_id: str):
 
 @router.put("/draft")
 def save_draft(application_id: str, body: dict):
-    row = csv_store.get_row(application_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Application not found")
-    if csv_store.is_submitted(row):
-        raise HTTPException(status_code=403, detail="Application is submitted; documents are locked")
+    row = _get_row_or_404(application_id)
+    _require_not_submitted(row)
     tailoring_draft.write_draft(application_id, body)
     return body
 
 
 @router.put("/free_response")
 def save_free_responses(application_id: str, body: FreeResponsesIn):
-    row = csv_store.get_row(application_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Application not found")
-    if csv_store.is_submitted(row):
-        raise HTTPException(status_code=403, detail="Application is submitted; documents are locked")
+    row = _get_row_or_404(application_id)
+    _require_not_submitted(row)
     app_dir = DOCUMENTS_DIR / application_id
     app_dir.mkdir(parents=True, exist_ok=True)
     entries = [e.model_dump() for e in body.entries]
@@ -100,80 +105,58 @@ def save_free_responses(application_id: str, body: FreeResponsesIn):
     return {"entries": entries}
 
 
-@router.put("/{kind}")
-def save_document(application_id: str, kind: str, body: DocumentIn):
-    row = csv_store.get_row(application_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Application not found")
-    if kind not in FILENAMES:
-        raise HTTPException(status_code=404, detail="Unknown document kind")
-    if csv_store.is_submitted(row):
-        raise HTTPException(status_code=403, detail="Application is submitted; documents are locked")
+@router.post("/resume/generate")
+def generate_resume_docx(application_id: str, body: ResumeGenerateRequest):
+    row = _get_row_or_404(application_id)
+    _require_not_submitted(row)
+    baseline = master_resume.read_resume()
+    context = career_context.read_context()
+    target_word_count = docx_resume.content_word_count(baseline)
+    content = ai_client.generate_resume(baseline, context, body.job_description, body.keywords, target_word_count)
+    buf = docx_resume.render_resume_docx(content)
     app_dir = DOCUMENTS_DIR / application_id
     app_dir.mkdir(parents=True, exist_ok=True)
-    (app_dir / FILENAMES[kind]).write_text(body.content)
-    return {"content": body.content}
+    (app_dir / DOCX_FILENAMES["resume"]).write_bytes(buf.getvalue())
+    return {}
+
+
+@router.post("/cover_letter/generate")
+def generate_cover_letter_docx(application_id: str, body: CoverLetterGenerateRequest):
+    row = _get_row_or_404(application_id)
+    _require_not_submitted(row)
+    company_name = row.get("company_name") or "the Company"
+    hiring_manager = row.get("point_of_contact") or "Hiring Team"
+    content = ai_client.generate_cover_letter(
+        career_context.read_context(), body.job_description, company_name, hiring_manager
+    )
+    buf = docx_cover_letter.render_cover_letter_docx(content)
+    app_dir = DOCUMENTS_DIR / application_id
+    app_dir.mkdir(parents=True, exist_ok=True)
+    (app_dir / DOCX_FILENAMES["cover_letter"]).write_bytes(buf.getvalue())
+    return {}
 
 
 @router.get("/resume/docx")
-def get_resume_docx(
-    application_id: str,
-    job_description: Optional[str] = Query(None),
-    keywords: Optional[list[str]] = Query(None),
-):
+def get_resume_docx(application_id: str):
     _require_application(application_id)
-    path = DOCUMENTS_DIR / application_id / FILENAMES["resume"]
+    path = DOCUMENTS_DIR / application_id / DOCX_FILENAMES["resume"]
     if not path.exists():
-        raise HTTPException(status_code=404, detail="No resume saved for this application yet")
-    content = path.read_text()
-
-    baseline = master_resume.read_resume()
-    context = career_context.read_context()
-    # shrinking requires re-calling generate_resume, which needs the job description and
-    # keyword list the resume was originally generated from - the frontend supplies these
-    # when it has them (right after generating); without them we still return the best
-    # single render rather than failing the download.
-    can_shrink = bool(job_description and keywords)
-    attempts = 0
-    while not docx_resume.fits_one_page(content, baseline) and can_shrink and attempts < MAX_SHRINK_RETRIES:
-        attempts += 1
-        content, _fit_note = ai_client.generate_resume(
-            baseline,
-            context,
-            job_description,
-            keywords,
-            shrink_hint=(
-                f"The previous version ran long for one page (attempt {attempts}/{MAX_SHRINK_RETRIES}). "
-                "Cut the least relevant bullets and tighten wording so it fits comfortably on a single page."
-            ),
-        )
-    if attempts > 0:
-        path.write_text(content)  # keep the saved Markdown in sync with what was downloaded
-
-    buf = docx_resume.render_resume_docx(content)
-    return StreamingResponse(
-        buf,
+        raise HTTPException(status_code=404, detail="No resume generated for this application yet")
+    return FileResponse(
+        path,
         media_type=DOCX_MEDIA_TYPE,
-        headers={"Content-Disposition": f'attachment; filename="resume_{application_id}.docx"'},
+        filename=f"resume_{application_id}.docx",
     )
 
 
-@router.put("/resume/docx/preview")
-def preview_resume_docx(application_id: str, body: DocumentIn):
-    """Pure render of whatever Markdown the client currently has, for the live docx
-    preview pane - unlike GET /resume/docx, never calls the AI shrink-retry loop and
-    never reads/writes the saved file, so it's safe to call on every debounced edit."""
+@router.get("/cover_letter/docx")
+def get_cover_letter_docx(application_id: str):
     _require_application(application_id)
-    buf = docx_resume.render_resume_docx(body.content)
-    return StreamingResponse(buf, media_type=DOCX_MEDIA_TYPE)
-
-
-@router.put("/cover_letter/docx")
-def export_cover_letter_docx(application_id: str, body: DocumentIn):
-    _require_application(application_id)
-    buf = docx_cover_letter.render_cover_letter_docx(body.content)
-    return StreamingResponse(
-        buf,
+    path = DOCUMENTS_DIR / application_id / DOCX_FILENAMES["cover_letter"]
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="No cover letter generated for this application yet")
+    return FileResponse(
+        path,
         media_type=DOCX_MEDIA_TYPE,
-        headers={"Content-Disposition": f'attachment; filename="cover_letter_{application_id}.docx"'},
+        filename=f"cover_letter_{application_id}.docx",
     )
