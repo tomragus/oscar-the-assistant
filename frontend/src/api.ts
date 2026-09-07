@@ -85,6 +85,24 @@ function saveBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+// filesystem-unsafe characters stripped, remaining whitespace collapsed to underscores
+function slugifyForFilename(text: string): string {
+  return text
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, "")
+    .replace(/\s+/g, "_");
+}
+
+// "Tom_Ragus_{Company}_{Position}_{CV|Cover_Letter}.docx" - company/position segments are
+// omitted (not placeholder-filled) when that field is blank on the application row
+function docFilename(companyName: string | null, positionTitle: string | null, suffix: string): string {
+  const parts = ["Tom_Ragus"];
+  if (companyName?.trim()) parts.push(slugifyForFilename(companyName));
+  if (positionTitle?.trim()) parts.push(slugifyForFilename(positionTitle));
+  parts.push(suffix);
+  return `${parts.join("_")}.docx`;
+}
+
 export const api = {
   health: () => request<{ status: string }>("/health"),
 
@@ -143,13 +161,13 @@ export const api = {
   submitApplication: (applicationId: string) =>
     request<Application>(`/applications/${applicationId}/submit`, { method: "POST" }),
 
-  downloadResumeDocx: async (applicationId: string) => {
+  downloadResumeDocx: async (applicationId: string, companyName: string | null, positionTitle: string | null) => {
     const blob = await requestBlob(`/applications/${applicationId}/documents/resume/docx`);
-    saveBlob(blob, `resume_${applicationId}.docx`);
+    saveBlob(blob, docFilename(companyName, positionTitle, "CV"));
   },
 
-  exportCoverLetterDocx: async (applicationId: string) => {
+  exportCoverLetterDocx: async (applicationId: string, companyName: string | null, positionTitle: string | null) => {
     const blob = await requestBlob(`/applications/${applicationId}/documents/cover_letter/docx`);
-    saveBlob(blob, `cover_letter_${applicationId}.docx`);
+    saveBlob(blob, docFilename(companyName, positionTitle, "Cover_Letter"));
   },
 };

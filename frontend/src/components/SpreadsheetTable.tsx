@@ -218,11 +218,11 @@ export default function SpreadsheetTable({
     }
   };
 
-  const handleDocDownload = async (appId: string, kind: DocumentKind) => {
+  const handleDocDownload = async (appId: string, kind: DocumentKind, companyName: string | null, positionTitle: string | null) => {
     setDownloadingDoc({ appId, kind });
     try {
-      if (kind === "resume") await api.downloadResumeDocx(appId);
-      else await api.exportCoverLetterDocx(appId);
+      if (kind === "resume") await api.downloadResumeDocx(appId, companyName, positionTitle);
+      else await api.exportCoverLetterDocx(appId, companyName, positionTitle);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -358,7 +358,7 @@ export default function SpreadsheetTable({
                               className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
                               title={docs?.[d.key] ? `Download ${d.title}` : `No ${d.title.toLowerCase()} generated yet`}
                               disabled={!docs?.[d.key] || isDownloading}
-                              onClick={() => handleDocDownload(row.id, d.key)}
+                              onClick={() => handleDocDownload(row.id, d.key, row.company_name, row.position_title)}
                             >
                               {isDownloading ? "…" : d.label}
                             </button>
