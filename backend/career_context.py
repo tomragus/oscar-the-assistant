@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from atomic_write import atomic_write_text
+
 CONTEXT_PATH = Path(__file__).parent / "data" / "career_context.md"
 
 PLACEHOLDER = """# Career Context
@@ -19,4 +21,4 @@ def read_context() -> str:
 
 def write_context(text: str) -> None:
     CONTEXT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    CONTEXT_PATH.write_text(text)
+    atomic_write_text(CONTEXT_PATH, text)

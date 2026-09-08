@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from atomic_write import atomic_write_text
+
 RESUME_PATH = Path(__file__).parent / "data" / "master_resume.md"
 
 PLACEHOLDER = """# Master Resume
@@ -18,4 +20,4 @@ def read_resume() -> str:
 
 def write_resume(text: str) -> None:
     RESUME_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RESUME_PATH.write_text(text)
+    atomic_write_text(RESUME_PATH, text)

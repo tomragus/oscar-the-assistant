@@ -10,8 +10,10 @@ import career_context
 import csv_store
 import master_resume
 import tailoring_draft
+from atomic_write import atomic_write_bytes, atomic_write_text
 from ai import client as ai_client
 from ai import docx_cover_letter, docx_resume
+from routers.common import get_row_or_404
 
 router = APIRouter(prefix="/applications/{application_id}/documents", tags=["documents"])
 
@@ -72,17 +74,6 @@ class FreeResponsesIn(BaseModel):
     entries: list[FreeResponseEntry]
 
 
-def _get_row_or_404(application_id: str) -> dict:
-    row = csv_store.get_row(application_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Application not found")
-    return row
-
-
-def _require_application(application_id: str) -> None:
-    _get_row_or_404(application_id)
-
-
 def _require_not_submitted(row: dict) -> None:
     if csv_store.is_submitted(row):
         raise HTTPException(status_code=403, detail="Application is submitted; documents are locked")
@@ -95,9 +86,15 @@ def _read_free_responses(application_id: str) -> list[dict]:
     return json.loads(path.read_text())
 
 
+def _write_generated_docx(application_id: str, kind: str, buf) -> None:
+    app_dir = DOCUMENTS_DIR / application_id
+    app_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_bytes(app_dir / DOCX_FILENAMES[kind], buf.getvalue())
+
+
 @router.get("")
 def get_documents(application_id: str):
-    _require_application(application_id)
+    get_row_or_404(application_id)
     app_dir = DOCUMENTS_DIR / application_id
     result = {}
     for kind, filename in DOCX_FILENAMES.items():
@@ -108,13 +105,13 @@ def get_documents(application_id: str):
 
 @router.get("/draft")
 def get_draft(application_id: str):
-    _require_application(application_id)
+    get_row_or_404(application_id)
     return tailoring_draft.read_draft(application_id)
 
 
 @router.put("/draft")
 def save_draft(application_id: str, body: dict):
-    row = _get_row_or_404(application_id)
+    row = get_row_or_404(application_id)
     _require_not_submitted(row)
     tailoring_draft.write_draft(application_id, body)
     return body
@@ -122,67 +119,64 @@ def save_draft(application_id: str, body: dict):
 
 @router.put("/free_response")
 def save_free_responses(application_id: str, body: FreeResponsesIn):
-    row = _get_row_or_404(application_id)
+    row = get_row_or_404(application_id)
     _require_not_submitted(row)
     app_dir = DOCUMENTS_DIR / application_id
     app_dir.mkdir(parents=True, exist_ok=True)
     entries = [e.model_dump() for e in body.entries]
-    (app_dir / FREE_RESPONSE_FILENAME).write_text(json.dumps(entries))
+    atomic_write_text(app_dir / FREE_RESPONSE_FILENAME, json.dumps(entries))
     return {"entries": entries}
 
 
 @router.post("/resume/generate")
 def generate_resume_docx(application_id: str, body: ResumeGenerateRequest):
-    row = _get_row_or_404(application_id)
+    row = get_row_or_404(application_id)
     _require_not_submitted(row)
     baseline = master_resume.read_resume()
     context = career_context.read_context()
     # trimmed below the master resume's own word count as a safety margin, since there's no
     # way to check the rendered page count before download - see prompts.resume_prompt
     target_word_count = int(docx_resume.content_word_count(baseline) * RESUME_LENGTH_SAFETY_MARGIN)
-    resume = ai_client.generate_resume(baseline, context, body.job_description, body.keywords, target_word_count)
-    buf = docx_resume.render_resume_docx(resume)
-    app_dir = DOCUMENTS_DIR / application_id
-    app_dir.mkdir(parents=True, exist_ok=True)
-    (app_dir / DOCX_FILENAMES["resume"]).write_bytes(buf.getvalue())
+    try:
+        resume = ai_client.generate_resume(baseline, context, body.job_description, body.keywords, target_word_count)
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    _write_generated_docx(application_id, "resume", docx_resume.render_resume_docx(resume))
     return {}
 
 
 @router.post("/cover_letter/generate")
 def generate_cover_letter_docx(application_id: str, body: CoverLetterGenerateRequest):
-    row = _get_row_or_404(application_id)
+    row = get_row_or_404(application_id)
     _require_not_submitted(row)
     company_name = row.get("company_name") or "the Company"
     hiring_manager = row.get("point_of_contact") or "Hiring Team"
     content = ai_client.generate_cover_letter(
         career_context.read_context(), body.job_description, company_name, hiring_manager
     )
-    buf = docx_cover_letter.render_cover_letter_docx(content)
-    app_dir = DOCUMENTS_DIR / application_id
-    app_dir.mkdir(parents=True, exist_ok=True)
-    (app_dir / DOCX_FILENAMES["cover_letter"]).write_bytes(buf.getvalue())
+    _write_generated_docx(application_id, "cover_letter", docx_cover_letter.render_cover_letter_docx(content))
     return {}
 
 
 @router.post("/resume/save")
 def save_resume_docx(application_id: str):
-    row = _get_row_or_404(application_id)
+    row = get_row_or_404(application_id)
     path = DOCUMENTS_DIR / application_id / DOCX_FILENAMES["resume"]
     if not path.exists():
         raise HTTPException(status_code=404, detail="No resume generated for this application yet")
     RESUME_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     dest = RESUME_EXPORT_DIR / _export_filename(row, "CV")
-    dest.write_bytes(path.read_bytes())
+    atomic_write_bytes(dest, path.read_bytes())
     return {"path": str(dest)}
 
 
 @router.post("/cover_letter/save")
 def save_cover_letter_docx(application_id: str):
-    row = _get_row_or_404(application_id)
+    row = get_row_or_404(application_id)
     path = DOCUMENTS_DIR / application_id / DOCX_FILENAMES["cover_letter"]
     if not path.exists():
         raise HTTPException(status_code=404, detail="No cover letter generated for this application yet")
     COVER_LETTER_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     dest = COVER_LETTER_EXPORT_DIR / _export_filename(row, "Cover_Letter")
-    dest.write_bytes(path.read_bytes())
+    atomic_write_bytes(dest, path.read_bytes())
     return {"path": str(dest)}

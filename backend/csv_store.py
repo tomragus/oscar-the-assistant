@@ -1,8 +1,11 @@
 import csv
+import io
 import threading
 import uuid
 from pathlib import Path
 from typing import Optional
+
+from atomic_write import atomic_write_text
 
 DATA_DIR = Path(__file__).parent / "data"
 CSV_PATH = DATA_DIR / "applications.csv"
@@ -45,14 +48,31 @@ def _read_all() -> list[dict]:
 
 
 def _write_all(rows: list[dict]) -> None:
-    with CSV_PATH.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDNAMES)
-        writer.writeheader()
-        writer.writerows(rows)
+    # build the CSV in memory, then write it out atomically - a write failure (or a row
+    # dict with a stray key DictWriter rejects) can't leave applications.csv truncated,
+    # since this is the only datastore in the app, with no backups.
+    buf = io.StringIO(newline="")
+    writer = csv.DictWriter(buf, fieldnames=FIELDNAMES, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(rows)
+    atomic_write_text(CSV_PATH, buf.getvalue())
+
+
+def read_bool(raw: Optional[str]) -> Optional[bool]:
+    """Decodes the CSV boolean convention: True/False are stored as those literal
+    strings, unset as an empty string/None - the one place that convention lives, so
+    every boolean column reads it the same way. See write_bool for the inverse."""
+    if not raw:
+        return None
+    return raw == "True"
+
+
+def write_bool(value: bool) -> str:
+    return str(value)
 
 
 def is_submitted(row: dict) -> bool:
-    return row.get("submitted") == "True"
+    return read_bool(row.get("submitted")) or False
 
 
 def list_rows() -> list[dict]:

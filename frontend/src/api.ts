@@ -19,6 +19,11 @@ export interface Application {
 
 export type ApplicationInput = Omit<Application, "id">;
 
+// "Role at Company" for display, falling back to `fallback` when neither field is set
+export function applicationLabel(app: Application, fallback: string): string {
+  return [app.position_title, app.company_name].filter(Boolean).join(" at ") || fallback;
+}
+
 // resume/cover letter are each a single generated document; free response is a list
 // (see FreeResponseEntry) since an application can have several questions.
 export type DocumentKind = "resume" | "cover_letter";
@@ -35,8 +40,11 @@ export interface Documents {
   free_response: FreeResponseEntry[];
 }
 
+export const EMPTY_DOCUMENTS: Documents = { resume: false, cover_letter: false, free_response: [] };
+
 export interface FitCheck {
   verdict: string;
+  is_good_fit: boolean;
   justification: string;
 }
 

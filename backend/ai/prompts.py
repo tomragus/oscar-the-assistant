@@ -12,6 +12,8 @@ they're new prose rather than a reshaped copy of the resume.
 
 from datetime import date
 
+from pydantic import BaseModel
+
 BASE_SYSTEM = """You are a career assistant helping a job applicant prepare application materials.
 
 Ground everything you write in the context below - it reflects the applicant's actual \
@@ -84,6 +86,43 @@ RESUME_JSON_SCHEMA = """{
 'Independent project' or 'Team project · 1st place, ...'", "bullets": ["bullet text", "..."]}
   ]
 }"""
+
+
+class ResumeWorkEntry(BaseModel):
+    """Shared shape for experience/project entries - docx_resume.py renders both through
+    the same function, just mapping fields differently (projects have no location)."""
+
+    entity: str
+    dates: str
+    subtitle: str
+    bullets: list[str]
+    location: str = ""
+
+
+class ResumeEducationEntry(BaseModel):
+    entity: str
+    location: str
+    subtitle: str
+    dates: str
+    detail: str = ""
+
+
+class ResumeSkillGroup(BaseModel):
+    category: str
+    items: str
+
+
+class ResumeContent(BaseModel):
+    """Validates the model's JSON response against RESUME_JSON_SCHEMA above before it
+    reaches docx_resume.py, which indexes these fields directly - a missing or malformed
+    field should fail here with a clear message, not as an opaque KeyError deep in the
+    renderer."""
+
+    summary: str
+    education: list[ResumeEducationEntry]
+    skills: list[ResumeSkillGroup]
+    experience: list[ResumeWorkEntry]
+    projects: list[ResumeWorkEntry]
 
 
 def resume_prompt(

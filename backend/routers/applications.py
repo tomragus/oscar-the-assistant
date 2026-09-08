@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 import csv_store
+from routers.common import get_row_or_404
 from routers.documents import DOCUMENTS_DIR
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -62,7 +63,7 @@ def _row_to_application(row: dict) -> Application:
         company_name=row.get("company_name", ""),
         position_title=row.get("position_title", ""),
         team=row.get("team") or None,
-        referral=(row["referral"] == "True") if row.get("referral") else None,
+        referral=csv_store.read_bool(row.get("referral")),
         listing_link=row.get("listing_link") or None,
         salary=row.get("salary") or None,
         location=row.get("location") or None,
@@ -74,15 +75,7 @@ def _row_to_application(row: dict) -> Application:
 
 def _model_to_fields(model: BaseModel) -> dict:
     data = model.model_dump(exclude_unset=True)
-    fields = {}
-    for key, value in data.items():
-        if value is None:
-            fields[key] = ""
-        elif isinstance(value, bool):
-            fields[key] = str(value)
-        else:
-            fields[key] = str(value)
-    return fields
+    return {key: "" if value is None else str(value) for key, value in data.items()}
 
 
 @router.get("", response_model=list[Application])
@@ -92,10 +85,7 @@ def list_applications():
 
 @router.get("/{application_id}", response_model=Application)
 def get_application(application_id: str):
-    row = csv_store.get_row(application_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Application not found")
-    return _row_to_application(row)
+    return _row_to_application(get_row_or_404(application_id))
 
 
 @router.post("", response_model=Application, status_code=201)
@@ -114,12 +104,10 @@ def update_application(application_id: str, application: ApplicationUpdate):
 
 @router.post("/{application_id}/submit", response_model=Application)
 def submit_application(application_id: str):
-    row = csv_store.get_row(application_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Application not found")
+    row = get_row_or_404(application_id)
     if csv_store.is_submitted(row):
         raise HTTPException(status_code=409, detail="Application already submitted")
-    row = csv_store.update_row(application_id, {"submitted": "True", "status": "applied"})
+    row = csv_store.update_row(application_id, {"submitted": csv_store.write_bool(True), "status": "applied"})
     if row is None:
         raise HTTPException(status_code=404, detail="Application not found")
     return _row_to_application(row)

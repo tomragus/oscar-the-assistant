@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
+  EMPTY_DOCUMENTS,
   type Application,
   type DocumentKind,
   type Documents,
@@ -10,11 +11,13 @@ import {
 import SpreadsheetTable from "./components/SpreadsheetTable";
 import TailoringPanel from "./components/TailoringPanel";
 
-const EMPTY_DOCUMENTS: Documents = { resume: false, cover_letter: false, free_response: [] };
-
 function App() {
   const [activeApplication, setActiveApplication] = useState<Application | null>(null);
   const [docsByAppId, setDocsByAppId] = useState<Record<string, Documents>>({});
+  // surfaces a failed autosave (draft/free-response) - these save on every edit, so
+  // silently swallowing a failure would let the UI keep showing unsaved work as if it
+  // were persisted, with no way to tell it wasn't
+  const [saveError, setSaveError] = useState<string | null>(null);
   // per-application tailoring draft (mode, job description, question, keywords, fit note),
   // persisted to disk - fetched and cached the first time an application becomes active
   const [draftByAppId, setDraftByAppId] = useState<Record<string, TailoringDraft>>({});
@@ -53,24 +56,33 @@ function App() {
     handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), [kind]: true });
   };
 
+  // shared by the TailoringPanel (always the active application) and SpreadsheetTable's
+  // free-response modal (any row, not necessarily the active one)
+  const saveFreeResponses = useCallback(
+    (id: string, entries: FreeResponseEntry[]) => {
+      handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), free_response: entries });
+      api.saveFreeResponses(id, entries).catch((e) => setSaveError(String(e)));
+    },
+    [docsByAppId, handleDocsUpdated],
+  );
+
   const handleFreeResponsesChange = (entries: FreeResponseEntry[]) => {
     if (!activeApplication) return;
-    const id = activeApplication.id;
-    handleDocsUpdated(id, { ...(docsByAppId[id] ?? EMPTY_DOCUMENTS), free_response: entries });
-    api.saveFreeResponses(id, entries).catch(() => {});
+    saveFreeResponses(activeApplication.id, entries);
   };
 
   const handleDraftChange = (draft: TailoringDraft) => {
     if (!activeApplication) return;
     const id = activeApplication.id;
     setDraftByAppId((prev) => ({ ...prev, [id]: draft }));
-    api.saveDraft(id, draft).catch(() => {});
+    api.saveDraft(id, draft).catch((e) => setSaveError(String(e)));
   };
 
   return (
     <div className="app">
       <header className="app-header">
-        <h1>Job Application Assistant</h1>
+        <h1>Oscar the Assistant</h1>
+        {saveError && <p className="error">Failed to save: {saveError}</p>}
       </header>
       <main>
         <SpreadsheetTable
@@ -80,6 +92,7 @@ function App() {
           onDocsUpdated={handleDocsUpdated}
           draftByAppId={draftByAppId}
           onDraftFetched={cacheDraft}
+          onFreeResponsesChange={saveFreeResponses}
         />
         <div className="dashboard-tailoring">
           <TailoringPanel

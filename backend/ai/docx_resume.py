@@ -78,16 +78,16 @@ def _clear_body(doc):
             body.remove(child)
 
 
-def _render_entry(protos, doc, entity, right, subtitle, subtitle_right, detail, bullets):
-    doc.element.body.append(protos.render("entity", [entity, right]))
+def _render_entry(protos, body, entity, right, subtitle, subtitle_right, detail, bullets):
+    body.append(protos.render("entity", [entity, right]))
     if subtitle_right is not None:
-        doc.element.body.append(protos.render("subtitle_dated", [subtitle, subtitle_right]))
+        body.append(protos.render("subtitle_dated", [subtitle, subtitle_right]))
     elif subtitle:
-        doc.element.body.append(protos.render("subtitle_plain", [subtitle]))
+        body.append(protos.render("subtitle_plain", [subtitle]))
     if detail:
-        doc.element.body.append(protos.render("plain", [detail]))
+        body.append(protos.render("plain", [detail]))
     for bullet in bullets:
-        doc.element.body.append(protos.render("bullet", [bullet]))
+        body.append(protos.render("bullet", [bullet]))
 
 
 def render_resume_docx(resume: dict) -> BytesIO:
@@ -105,7 +105,7 @@ def render_resume_docx(resume: dict) -> BytesIO:
 
     body.append(protos.render("header", ["EDUCATION"]))
     for e in resume["education"]:
-        _render_entry(protos, doc, e["entity"], e["location"], e["subtitle"], e["dates"], e.get("detail"), [])
+        _render_entry(protos, body, e["entity"], e["location"], e["subtitle"], e["dates"], e.get("detail"), [])
 
     body.append(protos.render("header", ["SKILLS"]))
     for s in resume["skills"]:
@@ -113,11 +113,11 @@ def render_resume_docx(resume: dict) -> BytesIO:
 
     body.append(protos.render("header", ["EXPERIENCE"]))
     for e in resume["experience"]:
-        _render_entry(protos, doc, e["entity"], e["location"], e["subtitle"], e["dates"], None, e["bullets"])
+        _render_entry(protos, body, e["entity"], e["location"], e["subtitle"], e["dates"], None, e["bullets"])
 
     body.append(protos.render("header", ["PROJECTS"]))
     for p in resume["projects"]:
-        _render_entry(protos, doc, p["entity"], p["dates"], p["subtitle"], None, None, p["bullets"])
+        _render_entry(protos, body, p["entity"], p["dates"], p["subtitle"], None, None, p["bullets"])
 
     buf = BytesIO()
     doc.save(buf)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   api,
+  applicationLabel,
   type Application,
   type ApplicationInput,
   type DocumentKind,
@@ -38,6 +39,15 @@ const COLUMNS: { key: keyof Application; label: string }[] = [
   { key: "notes", label: "Notes" },
 ];
 
+// the "documents" pill-row column isn't a real Application field - it's spliced in once
+// here, right after Position Title, so the colgroup/header/body renders all iterate one
+// list instead of each re-deriving where it goes.
+const DOCUMENTS_COLUMN = { key: "documents", label: "Documents" } as const;
+type VisualColumn = (typeof COLUMNS)[number] | typeof DOCUMENTS_COLUMN;
+const VISUAL_COLUMNS: VisualColumn[] = COLUMNS.flatMap((c) =>
+  c.key === "position_title" ? [c, DOCUMENTS_COLUMN] : [c],
+);
+
 const STATUS_OPTIONS = ["applied", "initial call", "interviews", "role filled", "offer", "ghosted"];
 
 // people paste links without a scheme (e.g. "linkedin.com/jobs/123"), which browsers
@@ -45,6 +55,29 @@ const STATUS_OPTIONS = ["applied", "initial call", "interviews", "role filled", 
 function normalizeUrl(value: string): string {
   return /^https?:\/\//i.test(value) ? value : `https://${value}`;
 }
+
+// table-layout is fixed (see .tracker-table), so every column needs an explicit starting
+// width - "auto" layout looked like it supported per-column resize widths, but real cell
+// content silently overrides a <col> width hint once any row exists, so dragging appeared
+// to do nothing the moment the tracker had actual data in it.
+const DEFAULT_COLUMN_WIDTHS: Record<string, number> = {
+  rating: 130,
+  status: 130,
+  date_applied: 130,
+  company_name: 200,
+  position_title: 200,
+  documents: 150,
+  team: 140,
+  referral: 90,
+  listing_link: 200,
+  salary: 110,
+  location: 160,
+  point_of_contact: 180,
+  notes: 160,
+};
+
+const COLUMN_WIDTHS_STORAGE_KEY = "tracker-column-widths";
+const MIN_COLUMN_WIDTH = 50;
 
 const DOC_KINDS: { key: DocumentKind; label: string; title: string }[] = [
   { key: "resume", label: "R", title: "Resume" },
@@ -64,6 +97,7 @@ interface SpreadsheetTableProps {
   onDocsUpdated: (id: string, docs: Documents) => void;
   draftByAppId: Record<string, TailoringDraft>;
   onDraftFetched: (id: string, draft: TailoringDraft) => void;
+  onFreeResponsesChange: (id: string, entries: FreeResponseEntry[]) => void;
 }
 
 export default function SpreadsheetTable({
@@ -73,6 +107,7 @@ export default function SpreadsheetTable({
   onDocsUpdated,
   draftByAppId,
   onDraftFetched,
+  onFreeResponsesChange,
 }: SpreadsheetTableProps) {
   const [rows, setRows] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,6 +124,14 @@ export default function SpreadsheetTable({
   const [clearSessionArmed, setClearSessionArmed] = useState(false);
   const [clearSessionText, setClearSessionText] = useState("");
   const [clearingSession, setClearingSession] = useState(false);
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY);
+      return { ...DEFAULT_COLUMN_WIDTHS, ...(raw ? JSON.parse(raw) : {}) };
+    } catch {
+      return { ...DEFAULT_COLUMN_WIDTHS };
+    }
+  });
   const clearSessionArmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // StrictMode double-invokes mount effects in dev; without this guard, both invocations
   // would independently see zero applications and each seed their own 5 rows.
@@ -236,34 +279,187 @@ export default function SpreadsheetTable({
     }
   };
 
-  const handleFreeResponseSave = async (appId: string, index: number, answer: string) => {
+  // drag-to-resize a column header, Excel-style - widths persist across reloads via
+  // localStorage since there's no server-side concept of "how the tracker looks"
+  const startColumnResize = (e: React.MouseEvent<HTMLSpanElement>, key: string) => {
+    e.preventDefault();
+    const th = e.currentTarget.closest("th");
+    const startWidth = th?.getBoundingClientRect().width ?? columnWidths[key] ?? 120;
+    const startX = e.clientX;
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: MouseEvent) => {
+      const width = Math.max(MIN_COLUMN_WIDTH, startWidth + (ev.clientX - startX));
+      setColumnWidths((prev) => ({ ...prev, [key]: width }));
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.style.userSelect = "";
+      setColumnWidths((prev) => {
+        try {
+          localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(prev));
+        } catch {
+          // localStorage can throw in private-browsing/storage-full edge cases - the
+          // resize itself already worked, so just skip persisting it this time
+        }
+        return prev;
+      });
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  };
+
+  const handleFreeResponseSave = (appId: string, index: number, answer: string) => {
     const entries = docsByAppId[appId]?.free_response ?? [];
     const updated = entries.map((e, i) => (i === index ? { ...e, answer } : e));
-    onDocsUpdated(appId, { ...(docsByAppId[appId] ?? { resume: false, cover_letter: false, free_response: [] }), free_response: updated });
-    try {
-      await api.saveFreeResponses(appId, updated);
-    } catch (e) {
-      setError(String(e));
-    }
+    onFreeResponsesChange(appId, updated);
   };
 
   if (loading) return <p>Loading...</p>;
+
+  const resizableHeader = (key: string, label: string) => (
+    <th key={key} style={{ width: columnWidths[key] }}>
+      {label}
+      <span className="col-resize-handle" onMouseDown={(e) => startColumnResize(e, key)} />
+    </th>
+  );
+
+  const renderDocumentsCell = (row: Application) => {
+    const docs = docsByAppId[row.id];
+    const keywords = draftByAppId[row.id]?.keywords;
+    const hasKeywords = !!keywords && keywords.length > 0;
+    const hasFreeResponses = !!docs?.free_response?.some((e) => e.answer);
+    return (
+      <td key="documents" className="documents-cell">
+        <div className="doc-pills">
+          <button
+            type="button"
+            className={hasKeywords ? "doc-pill filled" : "doc-pill"}
+            title={hasKeywords ? "Keywords" : "No keywords saved yet"}
+            disabled={!hasKeywords}
+            onClick={() => setKeywordsEditorId(row.id)}
+          >
+            K
+          </button>
+          {DOC_KINDS.map((d) => {
+            const isSaving = savingDoc?.appId === row.id && savingDoc?.kind === d.key;
+            return (
+              <button
+                key={d.key}
+                type="button"
+                className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
+                title={docs?.[d.key] ? `Save ${d.title} to disk` : `No ${d.title.toLowerCase()} generated yet`}
+                disabled={!docs?.[d.key] || isSaving}
+                onClick={() => handleDocSave(row.id, d.key)}
+              >
+                {isSaving ? "…" : d.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={hasFreeResponses ? "doc-pill filled" : "doc-pill"}
+            title={hasFreeResponses ? "Free Response" : "No free response saved yet"}
+            disabled={!hasFreeResponses}
+            onClick={() => setFreeResponseEditorId(row.id)}
+          >
+            FR
+          </button>
+        </div>
+      </td>
+    );
+  };
+
+  const renderFieldCell = (row: Application, c: { key: keyof Application; label: string }) => (
+    <td key={c.key}>
+      {c.key === "rating" ? (
+        <div className="star-rating">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={n <= (row.rating ?? 0) ? "star filled" : "star"}
+              aria-label={`Rate ${n} star${n === 1 ? "" : "s"}`}
+              onClick={() => handleFieldChange(row.id, "rating", row.rating === n ? "" : String(n))}
+            >
+              ★
+            </button>
+          ))}
+        </div>
+      ) : c.key === "status" ? (
+        <select value={row.status ?? ""} onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}>
+          <option value="">—</option>
+          {STATUS_OPTIONS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      ) : c.key === "date_applied" ? (
+        <input
+          type="date"
+          value={row.date_applied ?? ""}
+          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
+        />
+      ) : c.key === "referral" ? (
+        <select
+          value={row.referral === null ? "" : String(row.referral)}
+          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
+        >
+          <option value="">—</option>
+          <option value="true">Yes</option>
+          <option value="false">No</option>
+        </select>
+      ) : c.key === "notes" ? (
+        <button type="button" className="notes-cell-button" onClick={() => setNotesEditorId(row.id)}>
+          {row.notes ? row.notes : <span className="notes-placeholder">+ Add note</span>}
+        </button>
+      ) : c.key === "listing_link" ? (
+        <div className="listing-link-cell">
+          <input
+            className="cell-text-input"
+            placeholder="Paste a link"
+            value={row.listing_link ?? ""}
+            onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
+          />
+          {row.listing_link?.trim() && (
+            <a
+              href={normalizeUrl(row.listing_link.trim())}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="listing-link-open"
+              title="Open listing"
+            >
+              ↗
+            </a>
+          )}
+        </div>
+      ) : (
+        <input
+          className="cell-text-input"
+          placeholder={c.key === "company_name" ? "Company" : c.key === "position_title" ? "Role" : undefined}
+          value={(row[c.key] as string | number | null) ?? ""}
+          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
+        />
+      )}
+    </td>
+  );
 
   return (
     <div>
       <div className="tracker-table-wrap">
         <table className="tracker-table">
+          <colgroup>
+            <col style={{ width: 36 }} />
+            {VISUAL_COLUMNS.map((c) => (
+              <col key={c.key} style={{ width: columnWidths[c.key] }} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               <th></th>
-              {COLUMNS.flatMap((c) =>
-                c.key === "position_title"
-                  ? [
-                      <th key={c.key}>{c.label}</th>,
-                      <th key="documents">Documents</th>,
-                    ]
-                  : [<th key={c.key}>{c.label}</th>],
-              )}
+              {VISUAL_COLUMNS.map((c) => resizableHeader(c.key, c.label))}
             </tr>
           </thead>
           <tbody>
@@ -276,135 +472,9 @@ export default function SpreadsheetTable({
                     onChange={() => toggleRowSelected(row)}
                   />
                 </td>
-                {COLUMNS.flatMap((c) => {
-                  const cell = (
-                    <td key={c.key}>
-                      {c.key === "rating" ? (
-                        <div className="star-rating">
-                          {[1, 2, 3, 4, 5].map((n) => (
-                            <button
-                              key={n}
-                              type="button"
-                              className={n <= (row.rating ?? 0) ? "star filled" : "star"}
-                              aria-label={`Rate ${n} star${n === 1 ? "" : "s"}`}
-                              onClick={() => handleFieldChange(row.id, "rating", row.rating === n ? "" : String(n))}
-                            >
-                              ★
-                            </button>
-                          ))}
-                        </div>
-                      ) : c.key === "status" ? (
-                        <select
-                          value={row.status ?? ""}
-                          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
-                        >
-                          <option value="">—</option>
-                          {STATUS_OPTIONS.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      ) : c.key === "date_applied" ? (
-                        <input
-                          type="date"
-                          value={row.date_applied ?? ""}
-                          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
-                        />
-                      ) : c.key === "referral" ? (
-                        <select
-                          value={row.referral === null ? "" : String(row.referral)}
-                          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
-                        >
-                          <option value="">—</option>
-                          <option value="true">Yes</option>
-                          <option value="false">No</option>
-                        </select>
-                      ) : c.key === "notes" ? (
-                        <button type="button" className="notes-cell-button" onClick={() => setNotesEditorId(row.id)}>
-                          {row.notes ? row.notes : <span className="notes-placeholder">+ Add note</span>}
-                        </button>
-                      ) : c.key === "listing_link" ? (
-                        <div className="listing-link-cell">
-                          <input
-                            className="cell-text-input"
-                            placeholder="Paste a link"
-                            value={row.listing_link ?? ""}
-                            onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
-                          />
-                          {row.listing_link?.trim() && (
-                            <a
-                              href={normalizeUrl(row.listing_link.trim())}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="listing-link-open"
-                              title="Open listing"
-                            >
-                              ↗
-                            </a>
-                          )}
-                        </div>
-                      ) : (
-                        <input
-                          className="cell-text-input"
-                          placeholder={
-                            c.key === "company_name" ? "Company" : c.key === "position_title" ? "Role" : undefined
-                          }
-                          value={(row[c.key] as string | number | null) ?? ""}
-                          onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
-                        />
-                      )}
-                    </td>
-                  );
-
-                  if (c.key !== "position_title") return [cell];
-
-                  const docs = docsByAppId[row.id];
-                  const keywords = draftByAppId[row.id]?.keywords;
-                  const hasKeywords = !!keywords && keywords.length > 0;
-                  const hasFreeResponses = !!docs?.free_response?.some((e) => e.answer);
-                  const documentsCell = (
-                    <td key="documents" className="documents-cell">
-                      <div className="doc-pills">
-                        <button
-                          type="button"
-                          className={hasKeywords ? "doc-pill filled" : "doc-pill"}
-                          title={hasKeywords ? "Keywords" : "No keywords saved yet"}
-                          disabled={!hasKeywords}
-                          onClick={() => setKeywordsEditorId(row.id)}
-                        >
-                          K
-                        </button>
-                        {DOC_KINDS.map((d) => {
-                          const isSaving = savingDoc?.appId === row.id && savingDoc?.kind === d.key;
-                          return (
-                            <button
-                              key={d.key}
-                              type="button"
-                              className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
-                              title={docs?.[d.key] ? `Save ${d.title} to disk` : `No ${d.title.toLowerCase()} generated yet`}
-                              disabled={!docs?.[d.key] || isSaving}
-                              onClick={() => handleDocSave(row.id, d.key)}
-                            >
-                              {isSaving ? "…" : d.label}
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          className={hasFreeResponses ? "doc-pill filled" : "doc-pill"}
-                          title={hasFreeResponses ? "Free Response" : "No free response saved yet"}
-                          disabled={!hasFreeResponses}
-                          onClick={() => setFreeResponseEditorId(row.id)}
-                        >
-                          FR
-                        </button>
-                      </div>
-                    </td>
-                  );
-
-                  return [cell, documentsCell];
-                })}
+                {VISUAL_COLUMNS.map((c) =>
+                  c.key === "documents" ? renderDocumentsCell(row) : renderFieldCell(row, c),
+                )}
               </tr>
             ))}
           </tbody>
@@ -494,7 +564,7 @@ function NotesModal({
 }) {
   useEscapeToClose(onClose);
 
-  const title = [row.position_title, row.company_name].filter(Boolean).join(" at ") || "Notes";
+  const title = applicationLabel(row, "Notes");
 
   return (
     <div className="notes-modal-backdrop" onClick={onClose}>
@@ -528,7 +598,7 @@ function KeywordsModal({
 }) {
   useEscapeToClose(onClose);
 
-  const title = [row.position_title, row.company_name].filter(Boolean).join(" at ") || "Keywords";
+  const title = applicationLabel(row, "Keywords");
   const visible = (keywords ?? []).map((k) => k.trim()).filter(Boolean);
 
   return (
@@ -575,7 +645,7 @@ function FreeResponseModal({
   useEscapeToClose(onClose);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const title = [row.position_title, row.company_name].filter(Boolean).join(" at ") || "Free Response";
+  const title = applicationLabel(row, "Free Response");
   const clampedIndex = Math.min(activeIndex, Math.max(entries.length - 1, 0));
   const active = entries[clampedIndex];
   const copy = () => active?.answer && navigator.clipboard.writeText(active.answer);

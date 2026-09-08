@@ -7,6 +7,7 @@ import json
 import re
 
 import anthropic
+import pydantic
 
 from . import prompts
 
@@ -21,6 +22,11 @@ _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n(.*)\n\s*```\s*$", re.DOTALL)
 # the free-response prompt asks the model to output only the answer, but it sometimes
 # restates the question as a leading Markdown heading anyway - strip that defensively.
 LEADING_HEADING_RE = re.compile(r"^\s*#{1,6}[^\n]*\n+")
+
+# the keyword-extraction prompt asks for a bare list, but the model sometimes numbers or
+# bullets it anyway - strips only an actual "- "/"1. " marker, not bare leading digits, so
+# a real keyword like "5G network" or "3D modeling" doesn't lose its first character.
+_LIST_MARKER_RE = re.compile(r"^\s*(?:[-*]\s+|\d+[.)]\s*)")
 
 # Sonnet 5 is current-generation and priced for a high-volume single-user
 # tool like this one; there's no need for frontier reasoning depth to
@@ -63,7 +69,7 @@ def extract_ats_keywords(job_description: str) -> list[str]:
     system, user = prompts.keyword_extraction_prompt(job_description)
     raw = _complete(system, user)
     # defensive strip in case the model prefixes lines with numbering/bullets anyway
-    lines = [line.strip().lstrip("-*0123456789. \t") for line in raw.splitlines()]
+    lines = [_LIST_MARKER_RE.sub("", line.strip()) for line in raw.splitlines()]
     return [line for line in lines if line]
 
 
@@ -79,7 +85,14 @@ def generate_resume(
     m = _JSON_FENCE_RE.match(raw)
     if m:
         raw = m.group(1).strip()
-    return json.loads(raw)
+    try:
+        parsed = json.loads(raw)
+        return prompts.ResumeContent(**parsed).model_dump()
+    except (json.JSONDecodeError, pydantic.ValidationError) as e:
+        # docx_resume.py indexes these fields directly and would otherwise fail with an
+        # opaque KeyError deep in the renderer - fail here instead, with a message that
+        # says what actually happened (malformed AI output, not a backend bug).
+        raise ValueError(f"The model returned malformed resume data, try generating again: {e}") from e
 
 
 def check_fit(career_context: str, job_description: str) -> tuple[str, str]:

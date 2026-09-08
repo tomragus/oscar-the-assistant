@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 import career_context
 from ai import client as ai_client
+from ai import prompts
 
 router = APIRouter(prefix="/generate", tags=["generate"])
 
@@ -28,6 +29,9 @@ class KeywordsResponse(BaseModel):
 
 class FitCheckResponse(BaseModel):
     verdict: str
+    # computed server-side from the same constant the model was instructed to use, so the
+    # frontend doesn't have to duplicate/guess the exact verdict string to style the badge
+    is_good_fit: bool
     justification: str
 
 
@@ -40,7 +44,7 @@ def extract_resume_keywords(body: KeywordRequest):
 @router.post("/fit-check", response_model=FitCheckResponse)
 def check_fit(body: KeywordRequest):
     verdict, justification = ai_client.check_fit(career_context.read_context(), body.job_description)
-    return FitCheckResponse(verdict=verdict, justification=justification)
+    return FitCheckResponse(verdict=verdict, is_good_fit=verdict == prompts.FIT_CHECK_GOOD, justification=justification)
 
 
 @router.post("/free-response", response_model=GeneratedDocument)

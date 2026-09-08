@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   api,
+  applicationLabel,
   type Application,
   type DocumentKind,
   type FreeResponseEntry,
@@ -16,9 +17,6 @@ const MODES: { key: TailoringMode; label: string }[] = [
 ];
 
 const EMPTY_FREE_RESPONSE: FreeResponseEntry = { question: "", answer: null };
-
-// mirrors prompts.FIT_CHECK_GOOD on the backend
-const FIT_CHECK_GOOD = "Good fit";
 
 const DEFAULT_DRAFT: TailoringDraft = {
   mode: "resume",
@@ -164,10 +162,7 @@ export default function TailoringPanel({
     }
   };
 
-  const activeLabel = activeApplication
-    ? [activeApplication.position_title, activeApplication.company_name].filter(Boolean).join(" at ") ||
-      "this application"
-    : null;
+  const activeLabel = activeApplication ? applicationLabel(activeApplication, "this application") : null;
 
   const showKeywordsSide = mode === "resume" && keywords !== null;
 
@@ -273,10 +268,10 @@ export default function TailoringPanel({
         {fitCheck && (
           <button
             type="button"
-            className={fitCheck.verdict === FIT_CHECK_GOOD ? "fit-check-badge good" : "fit-check-badge mismatch"}
+            className={fitCheck.is_good_fit ? "fit-check-badge good" : "fit-check-badge mismatch"}
             onClick={() => setShowFitCheck(true)}
           >
-            {fitCheck.verdict === FIT_CHECK_GOOD ? "✅" : "🚩"} {fitCheck.verdict}
+            {fitCheck.is_good_fit ? "✅" : "🚩"} {fitCheck.verdict}
           </button>
         )}
       </div>

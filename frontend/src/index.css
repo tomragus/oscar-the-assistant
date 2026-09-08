@@ -361,6 +361,11 @@ textarea {
 
 .tracker-table {
   border-collapse: collapse;
+  /* fixed layout is required for column resize: under "auto" (the default), a <col>
+     width hint is only a suggestion that real cell content silently overrides once any
+     row exists, so dragging a handle looked like it did nothing the moment there was
+     actual data in the tracker. Fixed layout makes column widths authoritative. */
+  table-layout: fixed;
   width: 100%;
   font-size: 13px;
 }
@@ -382,11 +387,27 @@ textarea {
   z-index: 1;
 }
 
+.col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.col-resize-handle:hover {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
 .tracker-table td {
   padding: 2px 4px;
   border-bottom: 1px solid var(--border);
   border-right: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   white-space: nowrap;
+  /* fixed table-layout means a column can genuinely be narrower than its content (that's
+     the point of letting it be dragged) - clip rather than bleed into the next column */
+  overflow: hidden;
 }
 
 .tracker-table th:last-child,
@@ -465,12 +486,6 @@ textarea {
   outline: none;
   border-color: var(--accent);
   background: var(--surface);
-}
-
-/* free-text cells (company, role, team, salary, location, contact, link) - twice the
-   old 100px minimum, since e.g. "San Francisco" didn't fit before */
-.cell-text-input {
-  min-width: 200px;
 }
 
 .listing-link-cell {
