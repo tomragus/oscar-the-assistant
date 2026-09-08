@@ -467,6 +467,34 @@ textarea {
   background: var(--surface);
 }
 
+/* free-text cells (company, role, team, salary, location, contact, link) - twice the
+   old 100px minimum, since e.g. "San Francisco" didn't fit before */
+.cell-text-input {
+  min-width: 200px;
+}
+
+.listing-link-cell {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.listing-link-cell .cell-text-input {
+  flex: 1;
+}
+
+.listing-link-open {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: 14px;
+  padding: 4px 6px;
+}
+
+.listing-link-open:hover {
+  color: var(--accent);
+}
+
 .star-rating {
   display: flex;
   gap: 1px;

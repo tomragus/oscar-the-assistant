@@ -40,6 +40,12 @@ const COLUMNS: { key: keyof Application; label: string }[] = [
 
 const STATUS_OPTIONS = ["applied", "initial call", "interviews", "role filled", "offer", "ghosted"];
 
+// people paste links without a scheme (e.g. "linkedin.com/jobs/123"), which browsers
+// treat as relative to the current page rather than as a URL to visit
+function normalizeUrl(value: string): string {
+  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
+}
+
 const DOC_KINDS: { key: DocumentKind; label: string; title: string }[] = [
   { key: "resume", label: "R", title: "Resume" },
   { key: "cover_letter", label: "CL", title: "Cover Letter" },
@@ -318,8 +324,29 @@ export default function SpreadsheetTable({
                         <button type="button" className="notes-cell-button" onClick={() => setNotesEditorId(row.id)}>
                           {row.notes ? row.notes : <span className="notes-placeholder">+ Add note</span>}
                         </button>
+                      ) : c.key === "listing_link" ? (
+                        <div className="listing-link-cell">
+                          <input
+                            className="cell-text-input"
+                            placeholder="Paste a link"
+                            value={row.listing_link ?? ""}
+                            onChange={(e) => handleFieldChange(row.id, c.key, e.target.value)}
+                          />
+                          {row.listing_link?.trim() && (
+                            <a
+                              href={normalizeUrl(row.listing_link.trim())}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="listing-link-open"
+                              title="Open listing"
+                            >
+                              ↗
+                            </a>
+                          )}
+                        </div>
                       ) : (
                         <input
+                          className="cell-text-input"
                           placeholder={
                             c.key === "company_name" ? "Company" : c.key === "position_title" ? "Role" : undefined
                           }
