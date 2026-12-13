@@ -8,9 +8,6 @@ letter drafts, and free-response drafts, all grounded in a stored career-context
   the Anthropic API (`backend/ai/`).
 - **Frontend:** Vite + React + TypeScript (`/frontend`).
 
-See `plan.md` for the full build plan, architecture decisions, and out-of-scope items for
-v1.
-
 ## How to run
 
 Requires Python 3.12+ and Node 18+. Two dev servers run side by side; keep both running

@@ -1,5 +1,5 @@
 """Renders tailored resume content (see ai/prompts.py: RESUME_JSON_SCHEMA) into a .docx
-that is formatting-identical to Tom_Ragus_Resume_Master.docx.
+that is formatting-identical to Resume_Template.docx.
 
 Rather than reconstructing formatting from scratch (bold/italic/spacing/borders/bullet
 numbering all guessed via regex on Markdown-ish text - the previous approach, which drifted
@@ -18,7 +18,7 @@ from pathlib import Path
 from docx import Document
 from docx.oxml.ns import qn
 
-TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "Tom_Ragus_Resume_Master.docx"
+TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "Resume_Template.docx"
 
 # paragraph index in the template that serves as the formatting prototype for each role
 _PROTOTYPE_INDEX = {
@@ -26,12 +26,12 @@ _PROTOTYPE_INDEX = {
     "tagline": 1,
     "contact": 2,
     "header": 3,  # "SUMMARY"
-    "plain": 4,  # summary paragraph / education detail line
+    "plain": 8,  # education detail line, also used for the summary (para 4 carries the header's border)
     "entity": 6,  # bold entity, tab, right text (location or date)
     "subtitle_dated": 7,  # italic subtitle, tab, right text (dates)
-    "subtitle_plain": 38,  # italic subtitle, no tab (project type line)
+    "subtitle_plain": 35,  # italic subtitle, no tab (project type line)
     "bullet": 19,
-    "skill": 13,  # bold "Category:" prefix, plain items
+    "skill": 14,  # bold "Category:" prefix, plain items
 }
 
 _W_R = qn("w:r")

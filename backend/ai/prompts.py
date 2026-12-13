@@ -10,6 +10,7 @@ letter and free-response generation only need the career context, since
 they're new prose rather than a reshaped copy of the resume.
 """
 
+import os
 from datetime import date
 
 from pydantic import BaseModel
@@ -66,7 +67,7 @@ bullets, no headers, no commentary before or after the list.
 
 
 # the resume's header block (name/tagline/contact) is cloned verbatim from
-# Tom_Ragus_Resume_Master.docx by docx_resume.py rather than asked of the model - it never
+# Resume_Template.docx by docx_resume.py rather than asked of the model - it never
 # changes per-application, so there's nothing for the model to generate here.
 RESUME_JSON_SCHEMA = """{
   "summary": "string - the Summary section, 2-4 sentences",
@@ -143,8 +144,8 @@ Here are the ATS keywords and phrases to tailor this resume around:
 {keyword_list}
 
 Produce a tailored version of the master resume for this specific role, reusing the master \
-resume's own section structure and content (same entries, some droppable) but adjusted for \
-this job:
+resume's own section structure and content (same entries, some droppable - but see rule 4 \
+for Experience) but adjusted for this job:
 
 1. Within each of Education, Experience, and Projects, keep entries in reverse-chronological \
 order (most recent or current first, then next-most-recent, and so on) - this ordering is \
@@ -159,16 +160,26 @@ per the master resume or career context.
 the master resume (e.g. a role got condensed down and left out a detail that matters here), \
 you may swap it in place of a less relevant existing bullet - don't just add it on top, \
 since that only makes the resume longer.
-4. Do not fabricate anything the job description or keyword list calls for that isn't \
+4. Experience roles listed in the master resume always take priority: keep every one of \
+them, trimming their bullets rather than dropping a role. A role that appears only in the \
+career context (not in the master resume) may be added to Experience only if it is highly \
+related to this specific job - closely matching its core responsibilities or required \
+skills, not just loosely relevant. If you add one, make room for it by cutting bullets \
+elsewhere so the total stays within the word limit in rule 6.
+5. Do not fabricate anything the job description or keyword list calls for that isn't \
 supported by either source.
-5. Target no more than {target_word_count} words total across summary/education/skills/ \
+6. Target no more than {target_word_count} words total across summary/education/skills/ \
 experience/projects - this is already a conservative budget (trimmed below the master \
 resume's own length) specifically so the rendered result stays comfortably within one page. \
 There's no way to check the rendered page count before this is downloaded, so treat \
 {target_word_count} as a hard ceiling, not a target to approach: if getting there means \
-cutting a whole lower-priority entry or several bullets rather than just shortening \
-sentences, cut them. A visibly shorter one-page resume is the correct outcome; a resume \
-that spills onto a second page is not acceptable.
+cutting a lower-priority project or several bullets rather than just shortening sentences, \
+cut them (but never a master resume Experience role - see rule 4). A visibly shorter \
+one-page resume is the correct outcome; a resume that spills onto a second page is not \
+acceptable. The page also fills by lines, not just words: a bullet line holds about 95 \
+characters, so a bullet that runs even a few words onto a new line costs a whole extra \
+line. Keep each bullet to one line (under about 95 characters) or two nearly full lines \
+(about 160-190 characters), and tighten any bullet that would spill just past a line break.
 
 Respond with ONLY valid JSON matching exactly this schema, nothing else - no Markdown \
 fences, no commentary before or after, no Markdown formatting characters (no "**", "##", \
@@ -179,39 +190,14 @@ fences, no commentary before or after, no Markdown formatting characters (no "**
     return system, user
 
 
-# the exact verdict strings the fit-check prompt is instructed to use - kept here so
-# ai/client.py's parsing and the frontend's verdict-based styling both reference one
-# source of truth instead of duplicating the literal strings.
-FIT_CHECK_GOOD = "Good fit"
-FIT_CHECK_MISMATCH = "Possible mismatch"
-
-
-def fit_check_prompt(career_context: str, job_description: str) -> tuple[str, str]:
-    system = BASE_SYSTEM.format(context_block=_career_context_block(career_context))
-    user = f"""Here is a job description:
-
-{job_description.strip()}
-
-Assess how well this applicant's actual background (per the career context above) fits \
-this specific role. Be honest and direct - this is for the applicant's own use in \
-deciding whether to apply, not a marketing exercise. Do not soften a real mismatch just \
-to be encouraging.
-
-Respond in exactly this format, nothing else:
-
-Verdict: {FIT_CHECK_GOOD} OR {FIT_CHECK_MISMATCH}
-<a short paragraph (2-4 sentences) justifying the verdict, citing specific things from \
-the career context that do or don't line up with what the job description asks for>
-"""
-    return system, user
-
-
 # these don't change per-application, so they're written directly rather than parsed
-# out of master_resume.md on every cover letter
-APPLICANT_NAME = "Tom Ragus"
-APPLICANT_PHONE = "(310) 426-4950"
-APPLICANT_EMAIL = "tragus@ucsd.edu"
-APPLICANT_LOCATION = "San Diego, CA"
+# out of master_resume.md on every cover letter. Read from backend/.env (loaded via
+# load_dotenv() in main.py, same as ANTHROPIC_API_KEY) - fall back to an obvious
+# placeholder rather than crashing if unset, since this is a local single-user app.
+APPLICANT_NAME = os.getenv("APPLICANT_NAME", "Your Name")
+APPLICANT_PHONE = os.getenv("APPLICANT_PHONE", "Your Phone")
+APPLICANT_EMAIL = os.getenv("APPLICANT_EMAIL", "Your Email")
+APPLICANT_LOCATION = os.getenv("APPLICANT_LOCATION", "Your Location")
 
 
 def cover_letter_header(company_name: str, hiring_manager: str) -> str:

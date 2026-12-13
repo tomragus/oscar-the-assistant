@@ -81,10 +81,19 @@ textarea {
 }
 
 .app-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.01em;
   margin: 0;
+}
+
+.app-header-logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
 }
 
 /* -- tailoring panel -- */
@@ -269,37 +278,6 @@ textarea {
   gap: 12px;
 }
 
-.fit-check-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.fit-check-badge {
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.fit-check-badge.good {
-  border-color: var(--success);
-  color: var(--success);
-}
-
-.fit-check-badge.mismatch {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.fit-check-text {
-  margin: 0;
-  font-size: 14px;
-  color: var(--text);
-  white-space: pre-wrap;
-}
-
 .tailoring-active-banner {
   display: flex;
   align-items: center;
@@ -432,6 +410,17 @@ textarea {
   background: color-mix(in srgb, var(--accent) 18%, var(--surface));
 }
 
+/* rejected/ghosted/role-filled - out of the running, but left in place for reference */
+.tracker-table tbody tr.row-inactive {
+  opacity: 0.55;
+}
+
+.tracker-table tbody tr.row-inactive input,
+.tracker-table tbody tr.row-inactive select,
+.tracker-table tbody tr.row-inactive .notes-cell-button {
+  text-decoration: line-through;
+}
+
 .documents-cell {
   padding: 2px 6px !important;
 }
@@ -442,6 +431,7 @@ textarea {
 }
 
 .doc-pill {
+  display: inline-block;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-muted);
@@ -451,6 +441,8 @@ textarea {
   font-weight: 700;
   letter-spacing: 0.02em;
   min-width: 0;
+  text-decoration: none;
+  cursor: pointer;
 }
 
 .doc-pill:not(:disabled):hover {

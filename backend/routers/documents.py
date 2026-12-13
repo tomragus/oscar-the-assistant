@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import career_context
@@ -13,6 +14,7 @@ import tailoring_draft
 from atomic_write import atomic_write_bytes, atomic_write_text
 from ai import client as ai_client
 from ai import docx_cover_letter, docx_resume
+from ai.prompts import APPLICANT_NAME
 from routers.common import get_row_or_404
 
 router = APIRouter(prefix="/applications/{application_id}/documents", tags=["documents"])
@@ -27,15 +29,10 @@ DOCX_FILENAMES = {
 }
 FREE_RESPONSE_FILENAME = "free_responses.json"
 
-# resumes were still occasionally spilling onto a second page when targeted at the master
-# resume's own word count, since keyword-weaving/rephrasing tends to run a bit longer than
-# the source text - this trims the target so there's real margin for that.
-RESUME_LENGTH_SAFETY_MARGIN = 0.85
-
-# fixed local destinations this single-user app auto-saves generated documents to -
-# not portable to another machine/user by design
-RESUME_EXPORT_DIR = Path("/Users/tomragus/Desktop/oscar_files/resumes")
-COVER_LETTER_EXPORT_DIR = Path("/Users/tomragus/Desktop/oscar_files/cover letters")
+# the master resume fills a full page, and keyword-weaving/rephrasing tends to wrap onto
+# extra lines, so the target is trimmed well below its word count. Each 0.05 is roughly
+# 2 rendered lines - lower it if resumes still spill onto a second page.
+RESUME_LENGTH_SAFETY_MARGIN = 0.75
 
 _UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|]')
 
@@ -45,9 +42,9 @@ def _slugify_for_filename(text: str) -> str:
 
 
 def _export_filename(row: dict, suffix: str) -> str:
-    """"Tom_Ragus_{Company}_{Position}_{suffix}.docx" - company/position segments are
+    """"{Name}_{Company}_{Position}_{suffix}.docx" - company/position segments are
     omitted (not placeholder-filled) when that field is blank on the application row."""
-    parts = ["Tom_Ragus"]
+    parts = [_slugify_for_filename(APPLICANT_NAME)]
     for field in ("company_name", "position_title"):
         value = (row.get(field) or "").strip()
         if value:
@@ -135,8 +132,12 @@ def generate_resume_docx(application_id: str, body: ResumeGenerateRequest):
     baseline = master_resume.read_resume()
     context = career_context.read_context()
     # trimmed below the master resume's own word count as a safety margin, since there's no
-    # way to check the rendered page count before download - see prompts.resume_prompt
-    target_word_count = int(docx_resume.content_word_count(baseline) * RESUME_LENGTH_SAFETY_MARGIN)
+    # way to check the rendered page count before download - see prompts.resume_prompt.
+    # Only count from "## Summary" on: the intro note and Contact block above it never
+    # appear in a generated resume and would otherwise inflate the budget.
+    summary_start = baseline.find("## Summary")
+    resume_body = baseline[summary_start:] if summary_start != -1 else baseline
+    target_word_count = int(docx_resume.content_word_count(resume_body) * RESUME_LENGTH_SAFETY_MARGIN)
     try:
         resume = ai_client.generate_resume(baseline, context, body.job_description, body.keywords, target_word_count)
     except ValueError as e:
@@ -158,25 +159,19 @@ def generate_cover_letter_docx(application_id: str, body: CoverLetterGenerateReq
     return {}
 
 
-@router.post("/resume/save")
-def save_resume_docx(application_id: str):
+@router.get("/resume/download")
+def download_resume_docx(application_id: str):
     row = get_row_or_404(application_id)
     path = DOCUMENTS_DIR / application_id / DOCX_FILENAMES["resume"]
     if not path.exists():
         raise HTTPException(status_code=404, detail="No resume generated for this application yet")
-    RESUME_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    dest = RESUME_EXPORT_DIR / _export_filename(row, "CV")
-    atomic_write_bytes(dest, path.read_bytes())
-    return {"path": str(dest)}
+    return FileResponse(path, filename=_export_filename(row, "CV"))
 
 
-@router.post("/cover_letter/save")
-def save_cover_letter_docx(application_id: str):
+@router.get("/cover_letter/download")
+def download_cover_letter_docx(application_id: str):
     row = get_row_or_404(application_id)
     path = DOCUMENTS_DIR / application_id / DOCX_FILENAMES["cover_letter"]
     if not path.exists():
         raise HTTPException(status_code=404, detail="No cover letter generated for this application yet")
-    COVER_LETTER_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    dest = COVER_LETTER_EXPORT_DIR / _export_filename(row, "Cover_Letter")
-    atomic_write_bytes(dest, path.read_bytes())
-    return {"path": str(dest)}
+    return FileResponse(path, filename=_export_filename(row, "Cover_Letter"))

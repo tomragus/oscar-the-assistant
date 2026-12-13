@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   api,
   applicationLabel,
@@ -8,7 +8,6 @@ import {
   type TailoringDraft,
   type TailoringMode,
 } from "../api";
-import { useEscapeToClose } from "../hooks";
 
 const MODES: { key: TailoringMode; label: string }[] = [
   { key: "resume", label: "Resume" },
@@ -22,7 +21,6 @@ const DEFAULT_DRAFT: TailoringDraft = {
   mode: "resume",
   job_description: "",
   keywords: null,
-  fit_check: null,
   active_free_response_index: 0,
 };
 
@@ -47,13 +45,11 @@ export default function TailoringPanel({
 }: TailoringPanelProps) {
   const [generating, setGenerating] = useState(false);
   const [extracting, setExtracting] = useState(false);
-  const [checkingFit, setCheckingFit] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showFitCheck, setShowFitCheck] = useState(false);
 
   // the draft may not have loaded yet for a newly-selected application
   const current = draft ?? DEFAULT_DRAFT;
-  const { mode, job_description: jobDescription, keywords, fit_check: fitCheck } = current;
+  const { mode, job_description: jobDescription, keywords } = current;
 
   // there's always at least one question slot to show/edit, even before anything's saved
   const entries = freeResponses.length > 0 ? freeResponses : [EMPTY_FREE_RESPONSE];
@@ -83,20 +79,6 @@ export default function TailoringPanel({
       setError(String(e));
     } finally {
       setExtracting(false);
-    }
-  };
-
-  const checkFit = async () => {
-    if (!activeApplication) return;
-    setError(null);
-    setCheckingFit(true);
-    try {
-      const result = await api.checkFit(jobDescription);
-      onDraftChange({ ...current, fit_check: result });
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setCheckingFit(false);
     }
   };
 
@@ -181,14 +163,6 @@ export default function TailoringPanel({
     </div>
   );
 
-  // reset so a stale "seen" state doesn't auto-open the modal next time a fit check
-  // result appears (e.g. after switching applications or re-checking)
-  useEffect(() => {
-    if (!fitCheck) setShowFitCheck(false);
-  }, [fitCheck]);
-
-  useEscapeToClose(() => setShowFitCheck(false));
-
   if (activeApplication?.submitted) {
     return (
       <div className="tailoring-wrap">
@@ -251,30 +225,10 @@ export default function TailoringPanel({
           onDraftChange({
             ...current,
             job_description: e.target.value,
-            fit_check: null,
             ...(mode === "resume" ? { keywords: null } : {}),
           })
         }
       />
-
-      <div className="fit-check-row">
-        <button
-          type="button"
-          onClick={checkFit}
-          disabled={activeApplication === null || jobDescription.trim() === "" || checkingFit}
-        >
-          {checkingFit ? "Checking fit..." : "Fit Check"}
-        </button>
-        {fitCheck && (
-          <button
-            type="button"
-            className={fitCheck.is_good_fit ? "fit-check-badge good" : "fit-check-badge mismatch"}
-            onClick={() => setShowFitCheck(true)}
-          >
-            {fitCheck.is_good_fit ? "✅" : "🚩"} {fitCheck.verdict}
-          </button>
-        )}
-      </div>
 
       {mode === "free_response" && (
         <>
@@ -333,20 +287,6 @@ export default function TailoringPanel({
       {error && <p className="error">{error}</p>}
       </div>
       </div>
-
-      {showFitCheck && fitCheck && (
-        <div className="notes-modal-backdrop" onClick={() => setShowFitCheck(false)}>
-          <div className="notes-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="notes-modal-header">
-              <h3>{fitCheck.verdict}</h3>
-              <button type="button" onClick={() => setShowFitCheck(false)} aria-label="Close">
-                ✕
-              </button>
-            </div>
-            <p className="fit-check-text">{fitCheck.justification}</p>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

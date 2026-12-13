@@ -26,6 +26,10 @@ npm run lint      # oxlint
 ```
 There is no frontend test suite yet.
 
+For a non-dev run, double-click `start-oscar.command` (macOS): it builds the frontend when
+stale, serves it with `vite preview` plus uvicorn (no `--reload`), writes to `logs/`, and
+refuses to start if a dev server already holds port 8000/5173.
+
 Both dev servers must run side by side. The frontend is hardcoded to call the backend at
 `http://localhost:8000` (`frontend/src/api.ts`, overridable via `VITE_API_URL`); the
 backend's CORS in `backend/main.py` only allows `localhost:5173`/`127.0.0.1:5173`. Changing
@@ -33,14 +37,18 @@ one port requires updating the other.
 
 `backend/.env` (gitignored, copy from `.env.example`) must set `ANTHROPIC_API_KEY` — all
 generation endpoints call the Anthropic API directly and fail with an auth error if it's
-missing/invalid rather than hanging.
+missing/invalid rather than hanging. Optional `APPLICANT_NAME`/`_PHONE`/`_EMAIL`/`_LOCATION`
+in the same file feed the cover letter header/sign-off and the exported .docx filenames
+(read in `ai/prompts.py`); unset, they fall back to "Your Name"-style placeholders.
 
 ## Architecture
 
-**Storage is flat files, no database.** Everything lives under `backend/data/`:
+**Storage is flat files, no database.** Everything lives under `backend/data/`. All writes
+to these files go through `backend/atomic_write.py` (temp file + `os.replace`), so a reader
+never sees a partially-written file.
 - `applications.csv` — the tracker, read/written wholesale on every request via
-  `backend/csv_store.py`. Column order matches the original spreadsheet
-  (`Job Application Tracker.xlsx`) so the file can still be opened directly in Excel. A
+  `backend/csv_store.py`. Column order matches the original Excel tracker (since removed
+  from the repo) so the file can still be opened directly in Excel. A
   `threading.Lock` in `csv_store.py` guards read-modify-write within one process; this is a
   known single-process/single-machine limitation, not a real concurrency solution.
 - `career_context.md` and `master_resume.md` — plain Markdown, each behind a matching
@@ -50,7 +58,12 @@ missing/invalid rather than hanging.
   generation can *pull from* even if it was condensed out of the master resume. Don't
   collapse these into one file or treat them as interchangeable.
 - `documents/{application_id}/{resume,cover_letter,free_response}.md` — generated output
-  per application, saved via `backend/routers/documents.py`.
+  per application, saved via `backend/routers/documents.py`. The same directory also holds
+  `draft.json` (per-application tailoring draft state — mode, job description, keywords —
+  read/written via `backend/tailoring_draft.py`) and generated `.docx` exports
+  (`ai/docx_resume.py`, `ai/docx_cover_letter.py`, shared rendering in `ai/docx_common.py`). The resume export is built from the repo-root
+  `Resume_Template.docx` (`TEMPLATE_PATH` in `ai/docx_resume.py`) and must stay
+  formatting-identical to it; edit the template, not the renderer, to change resume styling.
 
 **AI generation funnels through one module.** `backend/ai/client.py` is the only place that
 talks to the Anthropic API (model + token config live here); `backend/ai/prompts.py` is the

@@ -1,7 +1,6 @@
-"""Renders the current cover-letter textarea text into a .docx matching
-Tom_Ragus_Cover_Letter_Template.docx's formatting: Roboto, 12pt body, one paragraph per
-line. No AI call and no length constraint - this is a straight export of whatever text
-is currently in the textarea (post hand-editing).
+"""Renders the current cover-letter textarea text into a .docx with fixed formatting
+(Roboto, 12pt body, one paragraph per line). No AI call and no length constraint - this
+is a straight export of whatever text is currently in the textarea (post hand-editing).
 
 Unlike master_resume.md (a hand-wrapped source file, see ai/docx_resume.py), a browser
 <textarea>'s value only contains a newline where the user actually pressed Enter - visual

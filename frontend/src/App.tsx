@@ -81,7 +81,10 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>Oscar the Assistant</h1>
+        <h1>
+          Oscar the Assistant
+          <img src="/oscar-the-assistant.png" alt="" className="app-header-logo" />
+        </h1>
         {saveError && <p className="error">Failed to save: {saveError}</p>}
       </header>
       <main>

@@ -11,10 +11,6 @@ import pydantic
 
 from . import prompts
 
-# the fit-check prompt (see prompts.py) is instructed to always start with this exact
-# line, so the verdict can be split from its justification.
-FIT_CHECK_RE = re.compile(r"^\s*Verdict:\s*(.+?)\s*\n+(.*)", re.DOTALL)
-
 # the resume prompt asks for raw JSON, but the model sometimes wraps it in a Markdown
 # code fence anyway - strip that defensively before parsing.
 _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n(.*)\n\s*```\s*$", re.DOTALL)
@@ -93,18 +89,6 @@ def generate_resume(
         # opaque KeyError deep in the renderer - fail here instead, with a message that
         # says what actually happened (malformed AI output, not a backend bug).
         raise ValueError(f"The model returned malformed resume data, try generating again: {e}") from e
-
-
-def check_fit(career_context: str, job_description: str) -> tuple[str, str]:
-    """Returns (verdict, justification) - verdict is one of prompts.FIT_CHECK_GOOD /
-    prompts.FIT_CHECK_MISMATCH (or the model's raw first line, defensively, if it doesn't
-    follow the requested format)."""
-    system, user = prompts.fit_check_prompt(career_context, job_description)
-    raw = _complete(system, user).strip()
-    m = FIT_CHECK_RE.match(raw)
-    if not m:
-        return raw, ""
-    return m.group(1).strip(), m.group(2).strip()
 
 
 def generate_cover_letter(

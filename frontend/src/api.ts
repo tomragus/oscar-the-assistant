@@ -42,21 +42,12 @@ export interface Documents {
 
 export const EMPTY_DOCUMENTS: Documents = { resume: false, cover_letter: false, free_response: [] };
 
-export interface FitCheck {
-  verdict: string;
-  is_good_fit: boolean;
-  justification: string;
-}
-
 // per-application tailoring draft, persisted to disk so it survives switching rows,
 // page reloads, and backend restarts
 export interface TailoringDraft {
   mode: TailoringMode;
   job_description: string;
   keywords: string[] | null;
-  // independent of resume generation - assesses the job description against career
-  // context directly; cleared whenever the job description changes
-  fit_check: FitCheck | null;
   // which entry in this application's documents.free_response list the Tailor panel
   // currently shows - the question/answer pairs themselves live there, not here
   active_free_response_index: number;
@@ -97,11 +88,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ job_description: jobDescription, question }),
     }),
-  checkFit: (jobDescription: string) =>
-    request<FitCheck>("/generate/fit-check", {
-      method: "POST",
-      body: JSON.stringify({ job_description: jobDescription }),
-    }),
+
+  // direct links (not fetch calls) - the browser handles the actual download when the
+  // frontend navigates to one of these, using the Content-Disposition filename the
+  // backend sets
+  resumeDownloadUrl: (applicationId: string) => `${API_URL}/applications/${applicationId}/documents/resume/download`,
+  coverLetterDownloadUrl: (applicationId: string) =>
+    `${API_URL}/applications/${applicationId}/documents/cover_letter/download`,
 
   // fused generate+persist: the backend calls the AI, renders straight to .docx, and
   // saves it server-side - the frontend never sees Markdown for these two document types.
@@ -132,10 +125,4 @@ export const api = {
     }),
   submitApplication: (applicationId: string) =>
     request<Application>(`/applications/${applicationId}/submit`, { method: "POST" }),
-
-  // backend writes the file directly to a fixed local folder - not a browser download
-  saveResumeDocx: (applicationId: string) =>
-    request<{ path: string }>(`/applications/${applicationId}/documents/resume/save`, { method: "POST" }),
-  saveCoverLetterDocx: (applicationId: string) =>
-    request<{ path: string }>(`/applications/${applicationId}/documents/cover_letter/save`, { method: "POST" }),
 };

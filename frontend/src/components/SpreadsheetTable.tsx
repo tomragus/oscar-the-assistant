@@ -48,7 +48,15 @@ const VISUAL_COLUMNS: VisualColumn[] = COLUMNS.flatMap((c) =>
   c.key === "position_title" ? [c, DOCUMENTS_COLUMN] : [c],
 );
 
-const STATUS_OPTIONS = ["applied", "initial call", "interviews", "role filled", "offer", "ghosted"];
+const STATUS_OPTIONS = ["applied", "initial call", "interviews", "role filled", "offer", "rejected", "ghosted"];
+
+// statuses that mean this application is no longer active - the row stays (the user
+// deletes it manually if/when they want it gone) but is visually crossed out as a signal
+// it's out of the running.
+const INACTIVE_STATUSES = new Set(["rejected", "ghosted", "role filled"]);
+
+// how often the open table picks up rows added outside the app (e.g. by Claude via the API)
+const LIVE_REFRESH_MS = 3000;
 
 // people paste links without a scheme (e.g. "linkedin.com/jobs/123"), which browsers
 // treat as relative to the current page rather than as a URL to visit
@@ -115,7 +123,6 @@ export default function SpreadsheetTable({
   const [clearing, setClearing] = useState(false);
   const [addingRow, setAddingRow] = useState(false);
   const [notesEditorId, setNotesEditorId] = useState<string | null>(null);
-  const [savingDoc, setSavingDoc] = useState<{ appId: string; kind: DocumentKind } | null>(null);
   const [keywordsEditorId, setKeywordsEditorId] = useState<string | null>(null);
   const [freeResponseEditorId, setFreeResponseEditorId] = useState<string | null>(null);
   const [submitArmed, setSubmitArmed] = useState(false);
@@ -136,6 +143,20 @@ export default function SpreadsheetTable({
   // StrictMode double-invokes mount effects in dev; without this guard, both invocations
   // would independently see zero applications and each seed their own 5 rows.
   const initializedRef = useRef(false);
+  // row ids whose docs/draft have already been fetched, so live refresh only loads new rows
+  const knownIdsRef = useRef<Set<string>>(new Set());
+
+  const loadRowExtras = (id: string) => {
+    knownIdsRef.current.add(id);
+    api
+      .getApplicationDocuments(id)
+      .then((docs) => onDocsUpdated(id, docs))
+      .catch(() => {});
+    api
+      .getDraft(id)
+      .then((draft) => onDraftFetched(id, draft))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     if (initializedRef.current) return;
@@ -145,26 +166,55 @@ export default function SpreadsheetTable({
       .then(async (apps) => {
         if (apps.length === 0) {
           const seeded = await Promise.all(Array.from({ length: INITIAL_ROW_COUNT }, () => api.createApplication({})));
+          seeded.forEach((a) => knownIdsRef.current.add(a.id));
           setRows(seeded);
           return;
         }
         setRows(apps);
-        apps.forEach((a) => {
-          api
-            .getApplicationDocuments(a.id)
-            .then((docs) => onDocsUpdated(a.id, docs))
-            .catch(() => {});
-          api
-            .getDraft(a.id)
-            .then((draft) => onDraftFetched(a.id, draft))
-            .catch(() => {});
-        });
+        apps.forEach((a) => loadRowExtras(a.id));
       })
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
     // fetch once on mount; onDocsUpdated/onDraftFetched are stable parent callbacks
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // pick up rows added or changed outside the app (e.g. by Claude through the API) while the
+  // tab is open. Skipped while a cell or editor is in use: cells save on every keystroke, so
+  // a refresh mid-typing could briefly revert what was just typed.
+  const editorOpen = notesEditorId !== null || keywordsEditorId !== null || freeResponseEditorId !== null;
+  useEffect(() => {
+    if (loading) return;
+    const refresh = () => {
+      const el = document.activeElement;
+      const typing =
+        el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+      if (document.visibilityState !== "visible" || editorOpen || typing) return;
+      api
+        .listApplications()
+        .then((apps) => {
+          // reuse unchanged row objects so the active row isn't re-set on every poll
+          setRows((prev) => {
+            const prevById = new Map(prev.map((r) => [r.id, r]));
+            const next = apps.map((a) => {
+              const old = prevById.get(a.id);
+              return old && JSON.stringify(old) === JSON.stringify(a) ? old : a;
+            });
+            return next.length === prev.length && next.every((r, i) => r === prev[i]) ? prev : next;
+          });
+          apps.filter((a) => !knownIdsRef.current.has(a.id)).forEach((a) => loadRowExtras(a.id));
+        })
+        .catch(() => {});
+    };
+    const timer = setInterval(refresh, LIVE_REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+    // loadRowExtras only calls stable parent callbacks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, editorOpen]);
 
   // keep the parent's view of the active row's data (e.g. its label) fresh as it's edited
   useEffect(() => {
@@ -259,23 +309,13 @@ export default function SpreadsheetTable({
     setAddingRow(true);
     try {
       const created = await api.createApplication({});
-      setRows((prev) => [...prev, created]);
+      knownIdsRef.current.add(created.id);
+      // a live refresh may have already picked this row up while the request was in flight
+      setRows((prev) => (prev.some((r) => r.id === created.id) ? prev : [...prev, created]));
     } catch (e) {
       setError(String(e));
     } finally {
       setAddingRow(false);
-    }
-  };
-
-  const handleDocSave = async (appId: string, kind: DocumentKind) => {
-    setSavingDoc({ appId, kind });
-    try {
-      if (kind === "resume") await api.saveResumeDocx(appId);
-      else await api.saveCoverLetterDocx(appId);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setSavingDoc(null);
     }
   };
 
@@ -343,18 +383,21 @@ export default function SpreadsheetTable({
             K
           </button>
           {DOC_KINDS.map((d) => {
-            const isSaving = savingDoc?.appId === row.id && savingDoc?.kind === d.key;
-            return (
-              <button
+            const generated = !!docs?.[d.key];
+            const downloadUrl = d.key === "resume" ? api.resumeDownloadUrl(row.id) : api.coverLetterDownloadUrl(row.id);
+            return generated ? (
+              <a
                 key={d.key}
-                type="button"
-                className={docs?.[d.key] ? "doc-pill filled" : "doc-pill"}
-                title={docs?.[d.key] ? `Save ${d.title} to disk` : `No ${d.title.toLowerCase()} generated yet`}
-                disabled={!docs?.[d.key] || isSaving}
-                onClick={() => handleDocSave(row.id, d.key)}
+                className="doc-pill filled"
+                title={`Download ${d.title}`}
+                href={downloadUrl}
               >
-                {isSaving ? "…" : d.label}
-              </button>
+                {d.label}
+              </a>
+            ) : (
+              <span key={d.key} className="doc-pill" title={`No ${d.title.toLowerCase()} generated yet`}>
+                {d.label}
+              </span>
             );
           })}
           <button
@@ -464,7 +507,15 @@ export default function SpreadsheetTable({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id} className={row.id === activeApplicationId ? "row-active" : undefined}>
+              <tr
+                key={row.id}
+                className={[
+                  row.id === activeApplicationId ? "row-active" : "",
+                  row.status && INACTIVE_STATUSES.has(row.status) ? "row-inactive" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined}
+              >
                 <td>
                   <input
                     type="checkbox"
